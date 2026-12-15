@@ -27,7 +27,7 @@ android {
         release {
             isMinifyEnabled = true      // R8: strip unused code
             isShrinkResources = true    // then strip unused resources
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("debug") // test only, until the upload key exists
         }
     }
