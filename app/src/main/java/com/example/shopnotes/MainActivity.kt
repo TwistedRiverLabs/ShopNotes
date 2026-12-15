@@ -8,7 +8,9 @@ import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
@@ -158,17 +160,40 @@ fun App(
     SideEffect { openId = open?.id }
     var active by remember { mutableLongStateOf(Prefs.activeId(ctx)) }
     val scope = rememberCoroutineScope()
-    // Each time the app comes on screen, delete shops completed over 90 days ago (see Retention).
-    LaunchedEffect(appResumes.intValue) {
-        val n = withContext(Dispatchers.IO) { Retention.purge(ctx, db) }
-        if (n > 0) {
-            active = Prefs.activeId(ctx)
-            open?.let { if (db.shop(it.id) == null) open = null }
-            NoteWidget().updateAll(ctx)
-            tick++
-            Toast.makeText(ctx, "Deleted $n shop${if (n == 1) "" else "s"} completed over ${Retention.KEEP_DAYS} days ago",
-                Toast.LENGTH_LONG).show()
+    // Deleting shops, by hand or by the 90-day cleanup (see Retention). Their Shop Photo Gallery copies are
+    // deleted first; if Android wants the user's OK for some, the shops wait here until the answer comes back.
+    var awaiting by remember { mutableStateOf<Pair<List<Long>, Boolean>?>(null) } // shop ids, auto cleanup?
+    fun finishDelete(ids: List<Long>, auto: Boolean) {
+        Retention.deleteShops(ctx, db, ids)
+        active = Prefs.activeId(ctx)
+        open?.let { if (it.id in ids) open = null }
+        tick++
+        scope.launch { NoteWidget().updateAll(ctx) }
+        if (auto) Toast.makeText(ctx, "Deleted ${ids.size} shop${if (ids.size == 1) "" else "s"} completed over " +
+            "${Retention.KEEP_DAYS} days ago", Toast.LENGTH_LONG).show()
+    }
+    val askDelete = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val (ids, auto) = awaiting ?: return@rememberLauncherForActivityResult
+        awaiting = null
+        if (r.resultCode == android.app.Activity.RESULT_OK) finishDelete(ids, auto)
+        else Toast.makeText(ctx, "Shop not deleted, because its Gallery photos weren't allowed to be deleted",
+            Toast.LENGTH_LONG).show()
+    }
+    fun deleteShops(ids: List<Long>, auto: Boolean) {
+        if (ids.isEmpty() || awaiting != null) return
+        scope.launch {
+            val needOk = withContext(Dispatchers.IO) { deleteGalleryCopies(ctx, db, ids) }
+            if (needOk.isEmpty()) finishDelete(ids, auto)
+            else {
+                awaiting = ids to auto
+                val pi = MediaStore.createDeleteRequest(ctx.contentResolver, needOk)
+                askDelete.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+            }
         }
+    }
+    // Each time the app comes on screen, delete shops completed over 90 days ago.
+    LaunchedEffect(appResumes.intValue) {
+        if (awaiting == null) deleteShops(withContext(Dispatchers.IO) { Retention.expired(db) }, auto = true)
     }
     var label by remember { mutableStateOf(Prefs.label(ctx)) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -383,7 +408,7 @@ fun App(
                 // A finished shop should not keep catching widget notes.
                 if (done && active == shop.id) { Prefs.setActive(ctx, -1L); active = -1L }
             },
-            onDeleted = { if (active == shop.id) { Prefs.setActive(ctx, -1L); active = -1L }; open = null; tick++ })
+            onDelete = { deleteShops(listOf(shop.id), auto = false) })
     }
 }
 
@@ -461,7 +486,7 @@ fun CategoryPicker(selected: Category, onSelect: (Category) -> Unit, modifier: M
 
 @Composable
 fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, onBack: () -> Unit, onRenamed: (String) -> Unit,
-                onCategoryChanged: (Category) -> Unit, onDoneChanged: (Boolean) -> Unit, onDeleted: () -> Unit) {
+                onCategoryChanged: (Category) -> Unit, onDoneChanged: (Boolean) -> Unit, onDelete: () -> Unit) {
     val ctx = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
     val notes = remember(tick) { db.notes(shop.id) }
@@ -593,7 +618,8 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
                         Text(
                             when (val date = Retention.deleteDate(shop)) {
                                 null -> "Completing starts a ${Retention.KEEP_DAYS}-day timer. After that, this shop, " +
-                                    "its notes and its saved photos are deleted automatically."
+                                    "its notes and its photos (Shop Photo Gallery copies too) are deleted automatically. " +
+                                    "Timestamp Camera photos are not touched."
                                 else -> "This shop is deleted automatically on $date. Reopening doesn't change that."
                             },
                             Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall
@@ -672,9 +698,10 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete this shop, all its notes and its saved photos?") },
-            text = { Text("Photos in your camera folder are not touched.") },
-            confirmButton = { TextButton(onClick = { db.deleteShop(shop.id); PhotoStore.deleteShop(ctx, shop.id); confirmDelete = false; onDeleted() }) { Text("Delete") } },
+            title = { Text("Delete this shop, all its notes and its photos?") },
+            text = { Text("Shop Photo pictures are deleted from the app and the Gallery. " +
+                "Timestamp Camera photos in your camera folder are not touched.") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
         )
     }

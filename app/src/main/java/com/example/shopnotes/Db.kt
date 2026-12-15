@@ -152,6 +152,15 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 5) {
         })
     }
 
+    /** Gallery copies of the shop's Shop Photo pictures (content:// URIs as text). */
+    fun galleryUris(shopId: Long): List<String> {
+        val out = mutableListOf<String>()
+        readableDatabase.rawQuery(
+            "SELECT gallery_uri FROM photos WHERE shop_id=? AND gallery_uri IS NOT NULL", arrayOf(shopId.toString())
+        ).use { while (it.moveToNext()) out += it.getString(0) }
+        return out
+    }
+
     /** Drops a Mark photo's record, matched by the path of the app's copy. */
     fun deletePhoto(path: String) {
         writableDatabase.delete("photos", "path=?", arrayOf(path))

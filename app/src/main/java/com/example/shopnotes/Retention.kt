@@ -8,9 +8,11 @@ import java.util.concurrent.TimeUnit
 
 /*
  * Shops are deleted automatically 90 days after they were FIRST marked complete (shops.completed_at).
- * Reopening a shop doesn't restart or stop the timer. In SQL terms the cleanup is:
- *   DELETE FROM shops WHERE completed_at < now - 90 days   (plus that shop's notes, photos and photo files)
- * Photos in the camera folder or Gallery belong to the user and are never touched, same as a manual delete.
+ * Reopening a shop doesn't restart or stop the timer. In SQL terms the cleanup finds:
+ *   SELECT id FROM shops WHERE completed_at < now - 90 days
+ * Deleting a shop, by hand or by this cleanup, removes its notes, the app's photo copies, and the Gallery
+ * copies of its Shop Photo pictures (see deleteGalleryCopies). Timestamp Camera's own photos are never
+ * deleted. If Android asks to approve deleting a Gallery copy and the user declines, the shop is kept.
  */
 object Retention {
     const val KEEP_DAYS = 90
@@ -22,15 +24,16 @@ object Retention {
     fun deleteDate(s: Shop): String? =
         deleteAt(s)?.let { SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(it)) }
 
-    /** Deletes every expired shop and returns how many were deleted. Runs off the main thread. */
-    fun purge(c: Context, db: Db): Int {
-        val expired = db.completedBefore(System.currentTimeMillis() - KEEP_MS)
-        expired.forEach { id ->
+    /** Shops due for deletion. */
+    fun expired(db: Db): List<Long> = db.completedBefore(System.currentTimeMillis() - KEEP_MS)
+
+    /** Deletes the shops' notes, photo records and the app's photo copies. Gallery copies are deleted before this. */
+    fun deleteShops(c: Context, db: Db, ids: Collection<Long>) {
+        ids.forEach { id ->
             db.deleteShop(id)
             PhotoStore.deleteShop(c, id)
         }
         // The widget must not keep adding notes to a shop that no longer exists.
-        if (Prefs.activeId(c) in expired) Prefs.setActive(c, -1L)
-        return expired.size
+        if (Prefs.activeId(c) in ids) Prefs.setActive(c, -1L)
     }
 }

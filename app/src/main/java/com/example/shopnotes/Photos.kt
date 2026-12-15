@@ -46,6 +46,9 @@ data class Photo(val uri: Uri, val ts: Long, val name: String, val file: File? =
 
 // Timestamp Camera saves to DCIM/Camera as TimePhoto_20261122_165345.jpg.
 private const val PHOTO_PREFIX = "TimePhoto_"
+// Shop Photo pictures get their own name, so the app can tell them apart from Timestamp Camera's. Deleting a
+// shop deletes only these (the app's copy and the Gallery copy); TimePhoto_ files are never deleted.
+private const val SHOP_PHOTO_PREFIX = "ShopPhoto_"
 // Photos taken this long before the first note or after the last note still count as part of the shop.
 private const val PHOTO_MARGIN = 10 * 60_000L
 // Saved copies are shrunk so the longest side is at most this many pixels; the stamped time stays readable.
@@ -64,7 +67,7 @@ fun hasPhotoAccess(c: Context): Boolean =
 
 /** The time in the filename is when the photo was taken, so it is preferred over the media database's dates. */
 private fun timeFromName(name: String): Long? = runCatching {
-    SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).parse(name.removePrefix(PHOTO_PREFIX).take(15))?.time
+    SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).parse(name.removePrefix(PHOTO_PREFIX).removePrefix(SHOP_PHOTO_PREFIX).take(15))?.time
 }.getOrNull()
 
 /** The app's own copies of photos, in private storage: files/photos/<shop id>/<original name>. */
@@ -117,7 +120,7 @@ object PhotoStore {
     }
 
     /**
-     * Saves a Mark photo, named like Timestamp Camera's (TimePhoto_yyyyMMdd_HHmmss.jpg) so both
+     * Saves a Shop Photo as ShopPhoto_yyyyMMdd_HHmmss.jpg (before v2.3: TimePhoto_..., like Timestamp Camera) so both
      * cameras' photos merge into the same shop timeline.
      *  1. Looks up the street address, stamps date/time, coordinates and address in the top-right
      *     corner, and writes the same details into the file's EXIF data (see Stamp.kt).
@@ -130,7 +133,7 @@ object PhotoStore {
         val app = c.applicationContext
         scope.launch {
             val dir = dir(app, shopId).apply { mkdirs() }
-            val base = PHOTO_PREFIX + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(ts))
+            val base = SHOP_PHOTO_PREFIX + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(ts))
             // Two photos in the same second: the second becomes ..._1.jpg. The time is still read from the name.
             var name = "$base.jpg"
             var n = 1
@@ -205,6 +208,21 @@ object PhotoStore {
     }
 
     private fun savedName(p: Photo) = p.name.substringBeforeLast('.') + ".jpg"
+}
+
+/**
+ * Deletes the Gallery copies of these shops' Shop Photo pictures (older ones named TimePhoto_ included, since
+ * they are found through the photos table, not by name). Returns the ones Android wants the user to approve:
+ * normally none, because the app created them, but after a reinstall the app no longer owns them.
+ */
+fun deleteGalleryCopies(c: Context, db: Db, shopIds: Collection<Long>): List<Uri> {
+    val needOk = mutableListOf<Uri>()
+    shopIds.flatMap { db.galleryUris(it) }.forEach { s ->
+        val u = runCatching { Uri.parse(s) }.getOrNull() ?: return@forEach
+        // 0 rows deleted just means the user already deleted it from the Gallery.
+        try { c.contentResolver.delete(u, null, null) } catch (e: SecurityException) { needOk += u }
+    }
+    return needOk
 }
 
 /** Timestamp Camera photos in the camera folder taken during the shop, judged from its first and last notes. */
