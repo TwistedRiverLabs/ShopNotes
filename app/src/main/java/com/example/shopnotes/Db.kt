@@ -14,7 +14,9 @@ enum class Category { Restaurant, Bar, Hotel, Store;
     }
 }
 
-data class Shop(val id: Long, val name: String, val category: Category = Category.Restaurant, val done: Boolean = false)
+// completedAt: when the shop was FIRST marked complete. Reopening doesn't clear it, so the 90-day timer keeps running.
+data class Shop(val id: Long, val name: String, val category: Category = Category.Restaurant, val done: Boolean = false,
+                val completedAt: Long? = null)
 data class Note(val id: Long, val shopId: Long, val ts: Long, val text: String)
 data class Hit(val note: Note, val shop: Shop)
 
@@ -31,9 +33,17 @@ private const val CREATE_PHOTOS =
     "CREATE TABLE photos(id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INTEGER NOT NULL, ts INTEGER NOT NULL, " +
         "lat REAL, lng REAL, address TEXT, path TEXT NOT NULL, gallery_uri TEXT)"
 
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 4) {
+// Columns every Shop query selects, in the order readShop expects (like a shared SELECT list).
+private const val SHOP_COLS = "s.id,s.name,s.category,s.done,s.completed_at"
+
+private fun readShop(c: android.database.Cursor, from: Int = 0) = Shop(
+    c.getLong(from), c.getString(from + 1), Category.of(c.getString(from + 2)), c.getInt(from + 3) == 1,
+    if (c.isNull(from + 4)) null else c.getLong(from + 4)
+)
+
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 5) {
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE shops(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'Restaurant', done INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE TABLE shops(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'Restaurant', done INTEGER NOT NULL DEFAULT 0, completed_at INTEGER)")
         db.execSQL("CREATE TABLE notes(id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INTEGER NOT NULL, ts INTEGER NOT NULL, text TEXT NOT NULL)")
         db.execSQL(CREATE_PHOTOS)
     }
@@ -44,6 +54,12 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 4) {
         if (o < 3) db.execSQL("ALTER TABLE shops ADD COLUMN done INTEGER NOT NULL DEFAULT 0")
         // v3 -> v4: Snap photos.
         if (o < 4) db.execSQL(CREATE_PHOTOS)
+        // v4 -> v5: when a shop was first completed, for deleting it 90 days later. Shops already
+        // complete get today's date, so nothing is deleted the moment this version is installed.
+        if (o < 5) {
+            db.execSQL("ALTER TABLE shops ADD COLUMN completed_at INTEGER")
+            db.execSQL("UPDATE shops SET completed_at=? WHERE done=1", arrayOf(System.currentTimeMillis()))
+        }
     }
 
     fun addShop(name: String, category: Category): Long =
@@ -53,15 +69,15 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 4) {
 
     fun shops(): List<Shop> {
         val out = mutableListOf<Shop>()
-        readableDatabase.rawQuery("SELECT id,name,category,done FROM shops ORDER BY id DESC", null).use {
-            while (it.moveToNext()) out += Shop(it.getLong(0), it.getString(1), Category.of(it.getString(2)), it.getInt(3) == 1)
+        readableDatabase.rawQuery("SELECT $SHOP_COLS FROM shops s ORDER BY s.id DESC", null).use {
+            while (it.moveToNext()) out += readShop(it)
         }
         return out
     }
 
     fun shop(id: Long): Shop? =
-        readableDatabase.rawQuery("SELECT id,name,category,done FROM shops WHERE id=?", arrayOf(id.toString())).use {
-            if (it.moveToFirst()) Shop(it.getLong(0), it.getString(1), Category.of(it.getString(2)), it.getInt(3) == 1) else null
+        readableDatabase.rawQuery("SELECT $SHOP_COLS FROM shops s WHERE s.id=?", arrayOf(id.toString())).use {
+            if (it.moveToFirst()) readShop(it) else null
         }
 
     fun shopName(id: Long): String? =
@@ -77,16 +93,32 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 4) {
         writableDatabase.update("shops", ContentValues().apply { put("category", category.name) }, "id=?", arrayOf(id.toString()))
     }
 
+    /**
+     * Completing stamps completed_at only if it is still empty (COALESCE keeps an earlier time), and reopening
+     * leaves it alone, so switching a shop back and forth never restarts its 90 days.
+     */
     fun setDone(id: Long, done: Boolean) {
-        writableDatabase.update("shops", ContentValues().apply { put("done", if (done) 1 else 0) }, "id=?", arrayOf(id.toString()))
+        if (done) writableDatabase.execSQL(
+            "UPDATE shops SET done=1, completed_at=COALESCE(completed_at, ?) WHERE id=?",
+            arrayOf(System.currentTimeMillis(), id)
+        ) else writableDatabase.execSQL("UPDATE shops SET done=0 WHERE id=?", arrayOf(id))
+    }
+
+    /** Shops first completed before the cutoff time, whether or not they were reopened since. */
+    fun completedBefore(cutoff: Long): List<Long> {
+        val out = mutableListOf<Long>()
+        readableDatabase.rawQuery(
+            "SELECT id FROM shops WHERE completed_at IS NOT NULL AND completed_at < ?", arrayOf(cutoff.toString())
+        ).use { while (it.moveToNext()) out += it.getLong(0) }
+        return out
     }
 
     fun searchShops(q: String): List<Shop> {
         val out = mutableListOf<Shop>()
         readableDatabase.rawQuery(
-            "SELECT id,name,category,done FROM shops WHERE name LIKE ? ESCAPE '\\' ORDER BY id DESC", arrayOf(like(q))
+            "SELECT $SHOP_COLS FROM shops s WHERE s.name LIKE ? ESCAPE '\\' ORDER BY s.id DESC", arrayOf(like(q))
         ).use {
-            while (it.moveToNext()) out += Shop(it.getLong(0), it.getString(1), Category.of(it.getString(2)), it.getInt(3) == 1)
+            while (it.moveToNext()) out += readShop(it)
         }
         return out
     }
@@ -94,12 +126,12 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 4) {
     fun searchNotes(q: String): List<Hit> {
         val out = mutableListOf<Hit>()
         readableDatabase.rawQuery(
-            "SELECT n.id,n.shop_id,n.ts,n.text,s.name,s.category,s.done FROM notes n JOIN shops s ON s.id=n.shop_id " +
+            "SELECT n.id,n.shop_id,n.ts,n.text,$SHOP_COLS FROM notes n JOIN shops s ON s.id=n.shop_id " +
                 "WHERE n.text LIKE ? ESCAPE '\\' ORDER BY n.ts DESC", arrayOf(like(q))
         ).use {
             while (it.moveToNext()) {
                 val note = Note(it.getLong(0), it.getLong(1), it.getLong(2), it.getString(3))
-                out += Hit(note, Shop(note.shopId, it.getString(4), Category.of(it.getString(5)), it.getInt(6) == 1))
+                out += Hit(note, readShop(it, 4))
             }
         }
         return out
@@ -152,6 +184,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 4) {
             for ((s, notes) in shops) {
                 w.insertOrThrow("shops", null, ContentValues().apply {
                     put("id", s.id); put("name", s.name); put("category", s.category.name); put("done", if (s.done) 1 else 0)
+                    put("completed_at", s.completedAt)
                 })
                 notes.forEach { n ->
                     w.insertOrThrow("notes", null, ContentValues().apply {

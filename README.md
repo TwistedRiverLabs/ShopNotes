@@ -9,7 +9,9 @@ An Android app for taking timestamped notes and photos during mystery shops. It 
 - **Timings:** measures waits such as greeting, drinks, food and check, including a separate time for each food item (snacks, sides, main, salad, sandwich or a typed item).
 - **Timestamp Camera photos:** photos named `TimePhoto_...` that were taken during a shop appear in that shop's timeline.
 - **Private by design:** fingerprint/PIN lock, screenshots and the recent-apps preview are blocked, and the app has no internet permission for your data. Photos stay in the app's private storage, not your gallery. Your notes stay on your phone.
-- **Export and backup:** share a shop as text with its photos, or back everything up to a zip file.
+- **Report:** each shop has a Report button that lays the notes out for report forms (time in/out, timings, staff descriptions, then the timeline with minutes into the visit), ready to copy or share.
+- **Automatic cleanup:** a shop, its notes and its saved photos are deleted 90 days after it was first marked complete. Reopening a shop doesn't reset the timer. Photos in your camera folder are never touched.
+- **Export and backup:** share a shop as text with its photos, or back everything up to a password-encrypted file (AES-256-GCM, key from PBKDF2-SHA256). Without the password a backup can't be restored. Older unencrypted backups can still be restored.
 
 ## Requirements
 

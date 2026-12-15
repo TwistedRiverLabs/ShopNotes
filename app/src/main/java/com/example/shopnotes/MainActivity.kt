@@ -17,6 +17,10 @@ import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -27,6 +31,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -57,8 +63,17 @@ class MainActivity : FragmentActivity() {
     private var restoreUri by mutableStateOf<Uri?>(null)
     private val pickBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { restoreUri = it }
     // The export is written as soon as a location is chosen, so it does not depend on the app being unlocked.
-    private val saveBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        if (uri != null) Backup.save(this, uri)
+    // The password typed in the Export dialog waits here while the "Save to" screen is open.
+    private var exportPassword: CharArray? = null
+    private val saveBackup = registerForActivityResult(ActivityResultContracts.CreateDocument(Backup.MIME)) { uri ->
+        val pw = exportPassword
+        exportPassword = null
+        when {
+            uri == null -> pw?.fill('\u0000') // user backed out of the "Save to" screen
+            // Android may restart the app while "Save to" is open, which forgets the password.
+            pw == null -> Toast.makeText(this, "Export cancelled. Please try again.", Toast.LENGTH_LONG).show()
+            else -> Backup.save(this, uri, pw)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,7 +89,7 @@ class MainActivity : FragmentActivity() {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (unlocked) saved.SaveableStateProvider("app") { App(
                         restoreUri = restoreUri,
-                        onSaveBackup = { saveBackup.launch(Backup.fileName()) },
+                        onSaveBackup = { pw -> exportPassword = pw; saveBackup.launch(Backup.fileName()) },
                         onPickBackup = { pickBackup.launch(arrayOf("application/zip", "application/json", "application/octet-stream", "*/*")) },
                         onRestoreHandled = { restoreUri = null },
                         allowScreenshots = allowScreenshots,
@@ -131,7 +146,7 @@ class MainActivity : FragmentActivity() {
 
 @Composable
 fun App(
-    restoreUri: Uri?, onSaveBackup: () -> Unit, onPickBackup: () -> Unit, onRestoreHandled: () -> Unit,
+    restoreUri: Uri?, onSaveBackup: (CharArray) -> Unit, onPickBackup: () -> Unit, onRestoreHandled: () -> Unit,
     allowScreenshots: Boolean, onAllowScreenshots: (Boolean) -> Unit
 ) {
     val ctx = LocalContext.current
@@ -143,6 +158,18 @@ fun App(
     SideEffect { openId = open?.id }
     var active by remember { mutableLongStateOf(Prefs.activeId(ctx)) }
     val scope = rememberCoroutineScope()
+    // Each time the app comes on screen, delete shops completed over 90 days ago (see Retention).
+    LaunchedEffect(appResumes.intValue) {
+        val n = withContext(Dispatchers.IO) { Retention.purge(ctx, db) }
+        if (n > 0) {
+            active = Prefs.activeId(ctx)
+            open?.let { if (db.shop(it.id) == null) open = null }
+            NoteWidget().updateAll(ctx)
+            tick++
+            Toast.makeText(ctx, "Deleted $n shop${if (n == 1) "" else "s"} completed over ${Retention.KEEP_DAYS} days ago",
+                Toast.LENGTH_LONG).show()
+        }
+    }
     var label by remember { mutableStateOf(Prefs.label(ctx)) }
     var query by rememberSaveable { mutableStateOf("") }
     // The Snap widget can't show a permission popup itself, so ask here while the app is open.
@@ -233,40 +260,78 @@ fun App(
         }
         val startCat = db.shop(active)?.category ?: Category.Restaurant
         if (exporting) {
+            var pw by remember { mutableStateOf("") }
+            var pw2 by remember { mutableStateOf("") }
+            val ok = pw.length >= BackupCrypto.MIN_PASSWORD && pw == pw2
             AlertDialog(
                 onDismissRequest = { exporting = false },
                 title = { Text("Export all") },
                 text = {
-                    Text("Saves every shop, note, saved photo, quick button and timing rule in one .zip file. " +
-                        "Photos are saved in the app when a shop is completed.\n\n" +
-                        "Save to a folder: choose a location such as Downloads or a cloud drive.\n" +
-                        "Send to an app: for apps that only appear in the share menu.")
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text("Saves every shop, note, saved photo, quick button and timing rule in one file, " +
+                            "encrypted with a password. Photos are saved in the app when a shop is completed.\n\n" +
+                            "Keep the password somewhere safe: without it the backup can't be restored.\n\n" +
+                            "Save to a folder: choose a location such as Downloads or a cloud drive.\n" +
+                            "Send to an app: for apps that only appear in the share menu.")
+                        OutlinedTextField(
+                            pw, { pw = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                            label = { Text("Password (${BackupCrypto.MIN_PASSWORD}+ characters)") }, singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                        )
+                        OutlinedTextField(
+                            pw2, { pw2 = it }, Modifier.fillMaxWidth().padding(top = 4.dp),
+                            label = { Text("Repeat password") }, singleLine = true,
+                            isError = pw2.isNotEmpty() && pw2 != pw,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                        )
+                    }
                 },
-                confirmButton = { TextButton(onClick = { exporting = false; onSaveBackup() }) { Text("Save to a folder") } },
-                dismissButton = { TextButton(onClick = { exporting = false; Backup.share(ctx) }) { Text("Send to an app") } }
+                confirmButton = {
+                    TextButton(enabled = ok, onClick = { exporting = false; onSaveBackup(pw.toCharArray()) }) { Text("Save to a folder") }
+                },
+                dismissButton = {
+                    TextButton(enabled = ok, onClick = { exporting = false; Backup.share(ctx, pw.toCharArray()) }) { Text("Send to an app") }
+                }
             )
         }
         if (restoreUri != null) {
             var restoring by remember(restoreUri) { mutableStateOf(false) }
+            var restorePw by remember(restoreUri) { mutableStateOf("") }
+            // The password last submitted with Unlock; changing it re-reads the file.
+            var tried by remember(restoreUri) { mutableStateOf<String?>(null) }
             // Reading a large export takes a moment, so it is done off the main thread.
-            val backup by produceState<Result<Backup.Contents>?>(null, restoreUri) {
-                value = withContext(Dispatchers.IO) { runCatching { Backup.read(ctx, restoreUri) } }
+            val backup by produceState<Result<Backup.Contents>?>(null, restoreUri, tried) {
+                value = null
+                value = withContext(Dispatchers.IO) { runCatching { Backup.read(ctx, restoreUri, tried?.toCharArray()) } }
             }
+            val err = backup?.exceptionOrNull()
+            val needsPw = err is BackupCrypto.NeedsPassword || err is BackupCrypto.WrongPassword
             AlertDialog(
                 onDismissRequest = { if (!restoring) onRestoreHandled() },
                 title = { Text("Restore") },
                 text = {
-                    Text(when {
-                        restoring -> "Restoring…"
-                        backup == null -> "Reading file…"
-                        else -> backup!!.fold(
-                            { "Backup from ${fmt(it.created)}: ${it.shops} shops, ${it.notes} notes, ${it.photos} photos.\n\n" +
-                                "This replaces ALL shops, notes, saved photos, quick buttons and timings on this phone." },
-                            { it.message ?: "Could not read this file" }
+                    Column {
+                        Text(when {
+                            restoring -> "Restoring…"
+                            backup == null -> if (tried != null) "Checking password…" else "Reading file…"
+                            else -> backup!!.fold(
+                                { "Backup from ${fmt(it.created)}: ${it.shops} shops, ${it.notes} notes, ${it.photos} photos.\n\n" +
+                                    "This replaces ALL shops, notes, saved photos, quick buttons and timings on this phone." },
+                                { it.message ?: "Could not read this file" }
+                            )
+                        })
+                        if (needsPw) OutlinedTextField(
+                            restorePw, { restorePw = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                            label = { Text("Backup password") }, singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
                         )
-                    })
+                    }
                 },
                 confirmButton = {
+                    if (needsPw) TextButton(enabled = restorePw.isNotEmpty(), onClick = { tried = restorePw }) { Text("Unlock") }
                     backup?.getOrNull()?.takeIf { !restoring }?.let { b ->
                         TextButton(onClick = {
                             restoring = true
@@ -314,7 +379,7 @@ fun App(
             onRenamed = { open = shop.copy(name = it); tick++ },
             onCategoryChanged = { db.setCategory(shop.id, it); open = shop.copy(category = it); tick++ },
             onDoneChanged = { done ->
-                db.setDone(shop.id, done); open = shop.copy(done = done); tick++
+                db.setDone(shop.id, done); open = db.shop(shop.id) ?: shop.copy(done = done); tick++
                 // A finished shop should not keep catching widget notes.
                 if (done && active == shop.id) { Prefs.setActive(ctx, -1L); active = -1L }
             },
@@ -408,6 +473,7 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
     var renaming by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
     var showTimings by remember { mutableStateOf(false) }
+    var showReport by remember { mutableStateOf(false) }
     var editTs by remember { mutableLongStateOf(0L) }
     var deletingPhoto by remember { mutableStateOf<Photo?>(null) }
     var photoAccess by remember { mutableStateOf(hasPhotoAccess(ctx)) }
@@ -441,8 +507,15 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { confirmDelete = true }) { Text("Delete") }
         }
-        Button(onClick = { showTimings = true }, Modifier.fillMaxWidth().padding(top = 4.dp)) {
-            Text(if (shop.done) "Completed · view timings" else "Complete shop")
+        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = { showTimings = true }, Modifier.weight(1f)) {
+                Text(if (shop.done) "Completed · view timings" else "Complete shop")
+            }
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(onClick = { showReport = true }) { Text("Report") }
+        }
+        Retention.deleteDate(shop)?.let {
+            Text("Deletes automatically on $it", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall)
         }
         Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("Add note") })
@@ -484,15 +557,48 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
         }
     }
 
+    fun shopTimings() = computeTimings(notes, parseRules(Prefs.timingRules(ctx, shop.category))) + foodItemTimings(notes)
+    if (showReport) {
+        val report = remember(notes, photos, shop) { reportText(shop, notes, shopTimings(), photos.size) }
+        AlertDialog(
+            onDismissRequest = { showReport = false },
+            title = { Text("Report") },
+            text = {
+                // Long-press to select part of it, or Copy for all of it.
+                SelectionContainer {
+                    Text(report, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = {
+                        ctx.getSystemService(android.content.ClipboardManager::class.java)
+                            .setPrimaryClip(android.content.ClipData.newPlainText("Report", report))
+                        Toast.makeText(ctx, "Report copied", Toast.LENGTH_SHORT).show()
+                    }) { Text("Copy") }
+                    TextButton(onClick = { share(ctx, "Report", report, photos) }) { Text("Share") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { showReport = false }) { Text("Close") } }
+        )
+    }
     if (showTimings) {
-        val timings = remember(tick, shop.category) {
-            computeTimings(notes, parseRules(Prefs.timingRules(ctx, shop.category))) + foodItemTimings(notes)
-        }
+        val timings = remember(tick, shop.category) { shopTimings() }
         AlertDialog(
             onDismissRequest = { showTimings = false },
             title = { Text(if (shop.done) "Timings" else "Complete shop?") },
             text = {
                 LazyColumn {
+                    item {
+                        Text(
+                            when (val date = Retention.deleteDate(shop)) {
+                                null -> "Completing starts a ${Retention.KEEP_DAYS}-day timer. After that, this shop, " +
+                                    "its notes and its saved photos are deleted automatically."
+                                else -> "This shop is deleted automatically on $date. Reopening doesn't change that."
+                            },
+                            Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     if (timings.isEmpty()) item { Text("No timing rules for ${shop.category.name}. Add some with Edit timings.") }
                     items(timings) { t ->
                         Column(Modifier.padding(vertical = 4.dp)) {
