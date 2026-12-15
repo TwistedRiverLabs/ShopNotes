@@ -33,7 +33,7 @@ private fun like(q: String) =
 fun fmt(ts: Long): String =
     SimpleDateFormat("MMM d, HH:mm:ss", Locale.getDefault()).format(Date(ts))
 
-// Snap photos. Each is saved twice: a private copy (path) and a Gallery copy (gallery_uri).
+// Shop Photo pictures. Each is saved twice: a private copy (path) and a Gallery copy (gallery_uri).
 // lat/lng/address stay NULL when no location fix is available; gallery_uri stays NULL if the copy failed.
 private const val CREATE_PHOTOS =
     "CREATE TABLE photos(id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INTEGER NOT NULL, ts INTEGER NOT NULL, " +
@@ -64,7 +64,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 6) {
         if (o < 2) db.execSQL("ALTER TABLE shops ADD COLUMN category TEXT NOT NULL DEFAULT 'Restaurant'")
         // v2 -> v3: shops can be marked complete.
         if (o < 3) db.execSQL("ALTER TABLE shops ADD COLUMN done INTEGER NOT NULL DEFAULT 0")
-        // v3 -> v4: Snap photos.
+        // v3 -> v4: Shop Photo pictures.
         if (o < 4) db.execSQL(CREATE_PHOTOS)
         // v4 -> v5: when a shop was first completed, for deleting it 90 days later. Shops already
         // complete get today's date, so nothing is deleted the moment this version is installed.
@@ -163,7 +163,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 6) {
         writableDatabase.delete("shops", "id=?", arrayOf(id.toString()))
     }
 
-    /** Records a Mark photo. lat/lng/address are null when there was no location fix. */
+    /** Records a Shop Photo picture. lat/lng/address are null when there was no location fix. */
     fun addPhoto(shopId: Long, ts: Long, lat: Double?, lng: Double?, address: String?, path: String, galleryUri: String?) {
         writableDatabase.insert("photos", null, ContentValues().apply {
             put("shop_id", shopId); put("ts", ts)
@@ -222,7 +222,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 6) {
         return out
     }
 
-    /** Drops a Mark photo's record, matched by the path of the app's copy. */
+    /** Drops a Shop Photo picture's record, matched by the path of the app's copy. */
     fun deletePhoto(path: String) {
         writableDatabase.delete("photos", "path=?", arrayOf(path))
     }

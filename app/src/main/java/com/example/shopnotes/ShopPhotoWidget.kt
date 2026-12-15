@@ -26,12 +26,11 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 
 /**
- * "Shop Photo" 1x1 button: tap it and CaptureActivity takes a timestamped, geotagged
- * photo for the active shop in one tap, without opening a full camera screen. It is a
- * camera and is labelled and iconed as one; it is only "discreet" in that it needs no
- * viewfinder, the same proof-of-visit photo the shops require.
+ * "Shop Photo" 1x1 button: each tap takes one timestamped, geotagged photo for the
+ * active shop (via CaptureActivity), the proof-of-visit photo the shops require.
+ * It is labelled "Shop Photo" with a camera icon, so it is plainly a camera.
  */
-class SnapWidget : GlanceAppWidget() {
+class ShopPhotoWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideContent {
             Column(
@@ -43,13 +42,13 @@ class SnapWidget : GlanceAppWidget() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Image(ImageProvider(R.drawable.ic_mark), contentDescription = "Shop photo", modifier = GlanceModifier.size(22.dp))
+                Image(ImageProvider(R.drawable.ic_shop_photo), contentDescription = "Shop photo", modifier = GlanceModifier.size(22.dp))
                 Text("Photo", style = TextStyle(color = ColorProvider(Color.White), fontSize = 11.sp))
             }
         }
     }
 }
 
-class SnapWidgetReceiver : GlanceAppWidgetReceiver() {
-    override val glanceAppWidget: GlanceAppWidget = SnapWidget()
+class ShopPhotoWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = ShopPhotoWidget()
 }

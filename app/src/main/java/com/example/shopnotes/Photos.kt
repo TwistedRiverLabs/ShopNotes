@@ -129,7 +129,7 @@ object PhotoStore {
      * Because both copies share a name, the shop screen shows the photo once, not twice.
      * Success is silent (the capture buzz already told you); only problems show a message.
      */
-    fun saveSnap(c: Context, shopId: Long, ts: Long, shot: File, loc: Location?) {
+    fun saveShopPhoto(c: Context, shopId: Long, ts: Long, shot: File, loc: Location?) {
         val app = c.applicationContext
         scope.launch {
             val dir = dir(app, shopId).apply { mkdirs() }

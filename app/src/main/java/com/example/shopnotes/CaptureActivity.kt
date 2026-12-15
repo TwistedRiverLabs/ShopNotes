@@ -23,8 +23,8 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import java.io.File
 
-/** What the Mark widget needs. Asked for in MainActivity, because a widget can't show a permission popup. */
-val SNAP_PERMISSIONS = arrayOf(
+/** What the Shop Photo widget needs. Asked for in MainActivity, because a widget can't show a permission popup. */
+val SHOP_PHOTO_PERMISSIONS = arrayOf(
     Manifest.permission.CAMERA,
     Manifest.permission.ACCESS_COARSE_LOCATION,
     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -38,13 +38,13 @@ private const val LOCATION_WAIT_MS = 2500L
 private const val LAST_KNOWN_MAX_AGE_MS = 2 * 60_000L
 
 /**
- * Opened by the Mark widget. It has no layout and a see-through theme, so nothing appears on screen.
+ * Opened by a tap on the Shop Photo widget; the tap is the shutter, so there is no camera screen to show.
  *  1. Starts finding the location and opening the camera at the same time.
  *  2. Focuses on the center, then takes one photo. A short buzz means the shot is done.
- *  3. Waits briefly for the location, then hands everything to PhotoStore.saveSnap and closes.
+ *  3. Waits briefly for the location, then hands everything to PhotoStore.saveShopPhoto and closes.
  *
  * Why an activity and not a background service: Android only allows camera and location use while
- * the app is in the foreground. An open activity counts, even an invisible one.
+ * the app is in the foreground, and an open activity counts.
  */
 class CaptureActivity : ComponentActivity() {
     private val main by lazy { ContextCompat.getMainExecutor(this) }
@@ -131,7 +131,7 @@ class CaptureActivity : ComponentActivity() {
         future.addListener({
             try {
                 val provider = future.get()
-                // Only the ImageCapture use case: no Preview, so there is no viewfinder.
+                // Only the ImageCapture use case; no Preview is needed because the widget tap is the shutter.
                 val capture = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                     .build()
@@ -159,7 +159,7 @@ class CaptureActivity : ComponentActivity() {
         shot = true
         capture.targetRotation = rotation // match how the phone is held right now
         val ts = System.currentTimeMillis()
-        val file = File(cacheDir, "snap_$ts.jpg")
+        val file = File(cacheDir, "shop_photo_$ts.jpg")
         capture.takePicture(
             ImageCapture.OutputFileOptions.Builder(file).build(), main,
             object : ImageCapture.OnImageSavedCallback {
@@ -180,7 +180,7 @@ class CaptureActivity : ComponentActivity() {
             if (!handedOff) {
                 handedOff = true
                 cancelLocation.cancel()
-                PhotoStore.saveSnap(applicationContext, shopId, ts, file, fix)
+                PhotoStore.saveShopPhoto(applicationContext, shopId, ts, file, fix)
                 finish()
             }
         }
