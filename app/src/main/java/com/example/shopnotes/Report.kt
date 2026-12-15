@@ -11,7 +11,11 @@ import java.util.Locale
  */
 private val STAFF = Regex("^(server|bartender)\\b", RegexOption.IGNORE_CASE)
 
-fun reportText(shop: Shop, notes: List<Note>, timings: List<Timing>, photoCount: Int): String {
+// Question words that mean "how long did it take", so the matching timing is shown next to the question.
+// ("seconds" alone isn't enough: "a second drink" is not about time.)
+private val ASKS_TIME = Regex("within|how long|timely", RegexOption.IGNORE_CASE)
+
+fun reportText(shop: Shop, notes: List<Note>, timings: List<Timing>, photoCount: Int, items: List<ShopItem> = emptyList()): String {
     val sorted = notes.sortedBy { it.ts }
     val first = sorted.firstOrNull()
     val last = sorted.lastOrNull()
@@ -38,6 +42,20 @@ fun reportText(shop: Shop, notes: List<Note>, timings: List<Timing>, photoCount:
                 if (e == null) "${x.label}: no end recorded (started ${t(x.start!!.ts)})"
                 else "${x.label}: ${duration(x.millis!!)} (${t(x.start!!.ts)} to ${t(e.ts)})"
             out.appendLine(line + targetMark(x)) // e.g. "  ✓ target 5m"
+        }
+    }
+
+    // The form's questions in the form's order (with the form's own numbers), with the matching
+    // timing next to any question about time: "#8 Were drinks delivered within 5 minutes…?  → 4m 10s ✓ target 5m".
+    val questions = items.filter { it.kind == "question" }
+    if (questions.isNotEmpty()) {
+        out.appendLine().appendLine("FORM")
+        questions.forEachIndexed { i, q ->
+            if (q.section.isNotEmpty() && (i == 0 || questions[i - 1].section != q.section)) out.appendLine().appendLine(q.section)
+            val timing = Guidelines.subject(q.text)?.takeIf { ASKS_TIME.containsMatchIn(q.text) }
+                ?.let { Guidelines.timingLabel(it) }
+                ?.let { label -> measured.lastOrNull { it.label.equals(label, true) && it.end != null } }
+            out.appendLine(q.text + (timing?.let { "  → ${duration(it.millis!!)}" + targetMark(it) } ?: ""))
         }
     }
 

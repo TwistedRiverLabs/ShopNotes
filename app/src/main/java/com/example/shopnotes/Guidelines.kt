@@ -13,6 +13,9 @@ package com.example.shopnotes
 
 class ParsedItem(val section: String, val text: String, val selected: Boolean)
 
+/** Food the shop requires you to order: all of it for the Food Arrived picker, and which of it is the entrée. */
+class FoodItems(val all: List<String>, val entrees: List<String>)
+
 class ParsedGuidelines(
     val name: String?,
     val category: Category?,
@@ -63,8 +66,43 @@ object Guidelines {
     private fun titled(t: String) =
         if (t == t.uppercase()) t.lowercase().split(' ').joinToString(" ") { cap(it) } else t
 
-    /** What a timing target is about, from the words in its line. */
-    private fun subject(line: String): String? {
+    /**
+     * Food items from purchase lines like "1 item from Snacks", "1 Fried Chicken entrée" or
+     * "1 Sandwich or Salad entrée" -> Snacks, Fried Chicken, Sandwich, Salad. Drinks are left out.
+     */
+    fun foodItems(lines: List<String>): FoodItems {
+        val all = mutableListOf<String>()
+        val entrees = mutableListOf<String>()
+        lines.map { it.trim() }.filter { it.length < 50 }.forEach { line ->
+            val m = Regex("^(\\d+|one|two)\\s+(?:items?\\s+from\\s+(?:the\\s+)?)?(.+?)\\.?$", I).find(line) ?: return@forEach
+            var what = m.groupValues[2]
+            if (Regex("beverage|drink|cocktail|beer|wine|alcohol", I).containsMatchIn(what)) return@forEach
+            val entree = Regex("\\s+entr[eé]es?$", I).containsMatchIn(what)
+            what = what.replace(Regex("\\s+entr[eé]es?$", I), "")
+            what.split(Regex("\\s+or\\s+|/", I)).map { it.trim() }.filter { it.isNotEmpty() && it.length <= 30 }.forEach { part ->
+                val name = part.split(' ').joinToString(" ") { cap(it) }
+                if (all.none { it.equals(name, true) }) all += name
+                if (entree && entrees.none { it.equals(name, true) }) entrees += name
+            }
+        }
+        return FoodItems(all, entrees)
+    }
+
+    /** The label of the timing rule fromTargets makes for a subject, to match form questions with timings. */
+    fun timingLabel(subject: String): String? = when (subject) {
+        "servergreet" -> "Server greeting"
+        "greeting" -> "Greeting"
+        "drinks" -> "Drinks"
+        "appetizer" -> "Appetizer"
+        "checkback" -> "Check-back"
+        "entree" -> "Entree"
+        "dessert" -> "Dessert"
+        "bar" -> "Bar time"
+        else -> null
+    }
+
+    /** What a timing target or form question is about, from the words in its line. */
+    fun subject(line: String): String? {
         val l = line.lowercase()
         return when {
             Regex("check(ed)? back|check on you").containsMatchIn(l) -> "checkback"
@@ -112,6 +150,7 @@ object Guidelines {
         var section = ""
         var form = false
         var writing = false
+        var photosRequired = 0 // form lines ending "Photo Required"
         var formGuidelines = false // after a "Form Guidelines" heading, everything is about writing the report
 
         for ((i, t) in lines.withIndex()) {
@@ -164,9 +203,11 @@ object Guidelines {
                 continue
             }
             if (form) {
+                if (t.endsWith("Photo Required", ignoreCase = true)) photosRequired++
                 // "#3 Were the tables sanitized…? Yes | No" -> a question to watch for during the visit.
                 val q = Regex("^#\\d+\\s+(.*)$").find(t)
-                if (q != null && "Yes | No" in t) questions += ParsedItem(section, ANSWERS.replace(q.groupValues[1], "").trim(), true)
+                // Keeps the form's own "#8" so the Report lines up with the form.
+                if (q != null && "Yes | No" in t) questions += ParsedItem(section, ANSWERS.replace(t, "").trim(), true)
                 continue
             }
             if (Regex("\\b(arrive (after|before)|do not shop)\\b").containsMatchIn(low) && t.length < 80) {
@@ -188,8 +229,9 @@ object Guidelines {
         val cat = category ?: current
         val (buttons, timings) =
             if (groups.isNotEmpty()) fromTimestampLists(groups, targets)
-            else fromTargets(targets, defaultButtons(cat), defaultTimings(cat))
+            else fromTargets(targets, defaultButtons(cat), defaultTimings(cat), foodItems(checks.map { it.text }))
         due?.let { details += "Report due: within $it hours" }
+        if (photosRequired > 0) details += "Photos required: $photosRequired"
         return ParsedGuidelines(name, category, details, checks, questions, buttons, timings, due)
     }
 
@@ -227,7 +269,9 @@ object Guidelines {
     }
 
     /** Pages that put targets in their form questions ("within 5 minutes"): rules on top of the category's own. */
-    private fun fromTargets(targets: Map<String, Target>, defaults: List<String>, defaultTimings: String): Pair<List<String>, String> {
+    private fun fromTargets(
+        targets: Map<String, Target>, defaults: List<String>, defaultTimings: String, food: FoodItems,
+    ): Pair<List<String>, String> {
         val buttons = defaults.toMutableList()
         val rules = mutableListOf<String>()
         val picker = buttons.any { it.equals("food arrived", true) } // the Food Arrived item picker (Snacks, Main…)
@@ -242,7 +286,11 @@ object Guidelines {
             }
         }
         fun t(k: String) = targets[k]?.let { " " + target(it.op, it.seconds) } ?: ""
-        val appEnd = "App* arrived | App* served" + if (picker) " | Food arrived*snack*" else ""
+        // With the Food Arrived picker, "Food Arrived: Snacks" ends the appetizer wait and the required entrées
+        // (from the purchase list, else "Main") end the entrée wait.
+        val apps = food.all.filter { Regex("snack|appetizer|starter", I).containsMatchIn(it) }.ifEmpty { listOf("snack") }
+        val appEnd = "App* arrived | App* served" +
+            if (picker) apps.joinToString("") { " | Food arrived*${it.lowercase()}*" } else ""
         if ("servergreet" in targets) {
             add("Server greeted", after = if (buttons.any { it.equals("Sat down", true) }) "Sat down" else "Sat at bar")
             rules += "Server greeting: Sat down | Seated | Sat at bar -> Server greeted" + t("servergreet")
@@ -258,8 +306,9 @@ object Guidelines {
             rules += "Check-back: $start -> Checked on" + t("checkback")
         }
         if ("entree" in targets) {
+            val mains = food.entrees.ifEmpty { listOf("main") }
             rules += "Entree: Order* food | Order* entr* -> Entr* arrived" +
-                (if (picker) " | Food arrived*main*" else " | Food arrived") + t("entree")
+                (if (picker) mains.joinToString("") { " | Food arrived*${it.lowercase()}*" } else " | Food arrived") + t("entree")
         }
         if ("dessert" in targets) {
             add("Ordered Dessert"); add("Dessert Arrived")

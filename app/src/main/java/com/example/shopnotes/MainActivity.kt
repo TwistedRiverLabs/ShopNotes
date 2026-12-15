@@ -664,7 +664,7 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
         editingSetup = false; onReload()
     })
     if (showReport) {
-        val report = remember(notes, photos, shop) { reportText(shop, notes, shopTimings(), photos.size) }
+        val report = remember(notes, photos, shop, guideItems) { reportText(shop, notes, shopTimings(), photos.size, guideItems) }
         AlertDialog(
             onDismissRequest = { showReport = false },
             title = { Text("Report") },
@@ -694,6 +694,26 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
             title = { Text(if (shop.done) "Timings" else "Complete shop?") },
             text = {
                 LazyColumn {
+                    // Before you go: what's still unticked and how many photos are missing, while you can still fix it.
+                    val checks = guideItems.filter { it.kind == "check" }
+                    val left = checks.filter { !it.done }
+                    val required = photosRequired(guideItems)
+                    if (!shop.done && (checks.isNotEmpty() || required != null)) {
+                        item { Text("Before you go", style = MaterialTheme.typography.titleSmall) }
+                        if (checks.isNotEmpty()) item {
+                            Text(if (left.isEmpty()) "✓ Checklist done" else "Not ticked yet (${left.size}):",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (left.isEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                        }
+                        items(left, key = { "left${it.id}" }) { i -> TickRow(i) { item, d -> db.setItemDone(item.id, d); tick++ } }
+                        if (required != null) item {
+                            val ok = photos.size >= required
+                            Text((if (ok) "✓ " else "") + "Photos: ${photos.size} of $required required",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                        }
+                        item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
+                    }
                     item {
                         Text(
                             when (val date = Retention.deleteDate(shop)) {

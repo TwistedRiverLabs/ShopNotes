@@ -20,6 +20,11 @@ import java.util.Locale
 
 /* Screens for a shop's guidelines: paste, review what the parser found, tick the checklist, edit buttons/timings. */
 
+/** "Photos required: 6" from the guidelines' details, or null. */
+fun photosRequired(items: List<ShopItem>): Int? = items.firstNotNullOfOrNull {
+    Regex("^Photos required: (\\d+)").find(it.text)?.groupValues?.get(1)?.toIntOrNull()
+}
+
 /** When the report is due: the last note plus the guidelines' hours, or null if there's no due time. */
 fun reportDue(shop: Shop, notes: List<Note>): String? {
     val h = shop.dueHours ?: return null
@@ -84,7 +89,7 @@ fun LazyListScope.guidelinesItems(
 }
 
 @Composable
-private fun TickRow(i: ShopItem, onTick: (ShopItem, Boolean) -> Unit) {
+fun TickRow(i: ShopItem, onTick: (ShopItem, Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onTick(i, !i.done) }, verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = i.done, onCheckedChange = { onTick(i, it) })
         Text(i.text, style = MaterialTheme.typography.bodySmall)

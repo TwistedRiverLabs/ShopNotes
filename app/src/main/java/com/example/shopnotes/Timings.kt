@@ -48,8 +48,9 @@ val DEFAULT_TIMINGS: Map<Category, String> = mapOf(
 /** A goal from the guidelines: op is "<=" (within) or ">=" (at least). */
 data class Target(val op: String, val seconds: Long) {
     fun met(ms: Long) = if (op == "<=") ms <= seconds * 1000 else ms >= seconds * 1000
-    override fun toString() =
-        (if (op == "<=") "target " else "at least ") + if (seconds % 60 == 0L) "${seconds / 60}m" else "${seconds}s"
+    /** "5m" or "60s". */
+    val short get() = if (seconds % 60 == 0L) "${seconds / 60}m" else "${seconds}s"
+    override fun toString() = (if (op == "<=") "target " else "at least ") + short
 }
 
 class TimingRule(val label: String, val start: Regex, val end: Regex, val target: Target? = null)
