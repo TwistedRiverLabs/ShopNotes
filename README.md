@@ -1,14 +1,14 @@
 # ShopNotes
 
-An Android app for taking timestamped notes during mystery shops. It is meant to be used alongside Timestamp Camera. A home-screen widget lets you add a note to the active shop, with its exact time, without opening the app.
+An Android app for taking timestamped notes and photos during mystery shops. It is meant to be used alongside Timestamp Camera. Home-screen widgets let you add a note or a photo to the active shop, each with its exact time, without opening the app.
 
 ## Features
 
 - **Quick note widget:** a small pop-up with one-tap buttons (Entered, Greeted, Ordered Food, Food Arrived…) and a text box. Each note is saved with the exact time under the active shop.
+- **Shop Photo widget:** a one-tap button that takes a photo for the active shop and stamps it with the date, time, GPS coordinates and street address — the same proof-of-visit stamp the shops require. It needs no viewfinder, so you can capture a receipt or the venue without opening a camera screen, for visits where opening Timestamp Camera would be awkward. It is a camera: it is labelled "Shop Photo" with a camera icon, takes one photo per deliberate tap, and never records audio, bursts, or captures on a timer or in the background.
 - **Timings:** measures waits such as greeting, drinks, food and check, including a separate time for each food item (snacks, sides, main, salad, sandwich or a typed item).
 - **Timestamp Camera photos:** photos named `TimePhoto_...` that were taken during a shop appear in that shop's timeline.
-- **Private by design:** fingerprint/PIN lock, screenshots and the recent-apps preview are blocked, and the app has no internet permission. Your notes stay on your phone.
-- **No camera or location access:** ShopNotes never takes photos or tracks where you are. It only reads Timestamp Camera photos you have already taken.
+- **Private by design:** fingerprint/PIN lock, screenshots and the recent-apps preview are blocked, and the app has no internet permission for your data. Photos stay in the app's private storage, not your gallery. Your notes stay on your phone.
 - **Export and backup:** share a shop as text with its photos, or back everything up to a zip file.
 
 ## Requirements
@@ -28,7 +28,7 @@ The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. You can also 
 
 ## Acceptable use
 
-ShopNotes is for recording your own mystery shop visits. Only take and keep photos your shop guidelines allow, follow local laws on photography and recording, and don't use it to track or watch anyone.
+ShopNotes is for recording your own mystery shop visits. It takes a photo only when you tap the widget, and it is presented plainly as a camera — it is not a hidden or covert camera and must not be used as one. Only take and keep photos your shop guidelines allow, follow local laws on photography and recording (Pennsylvania and many states require all parties' consent to record audio; this app records none), and don't use it to photograph or track anyone without their knowledge.
 
 ## License
 
