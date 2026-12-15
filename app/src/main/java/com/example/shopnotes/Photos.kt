@@ -3,13 +3,11 @@ package com.example.shopnotes
 import android.Manifest
 import android.content.ClipData
 import android.content.ContentUris
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
-import android.location.Location
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -38,7 +36,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 /** A shop photo. file is set when the app holds its own copy; otherwise uri points into the camera folder. */
@@ -114,71 +111,6 @@ object PhotoStore {
         tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, SAVED_QUALITY, it) }
         bmp.recycle()
         if (!tmp.renameTo(dest)) { tmp.delete(); error("could not save ${dest.name}") }
-    }
-
-    /**
-     * Saves a Mark photo, named like Timestamp Camera's (TimePhoto_yyyyMMdd_HHmmss.jpg) so both
-     * cameras' photos merge into the same shop timeline.
-     *  1. Looks up the street address, stamps date/time, coordinates and address in the top-right
-     *     corner, and writes the same details into the file's EXIF data (see Stamp.kt).
-     *  2. Saves it full size into DCIM/Camera, next to Timestamp Camera's photos (the backup).
-     *  3. Saves a shrunk copy into the shop's private folder, like every other saved photo.
-     * Because both copies share a name, the shop screen shows the photo once, not twice.
-     * Success is silent (the capture buzz already told you); only problems show a message.
-     */
-    fun saveSnap(c: Context, shopId: Long, ts: Long, shot: File, loc: Location?) {
-        val app = c.applicationContext
-        scope.launch {
-            val dir = dir(app, shopId).apply { mkdirs() }
-            val base = PHOTO_PREFIX + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(ts))
-            // Two photos in the same second: the second becomes ..._1.jpg. The time is still read from the name.
-            var name = "$base.jpg"
-            var n = 1
-            while (File(dir, name).exists()) name = "${base}_${n++}.jpg"
-            val dest = File(dir, name)
-
-            val address = loc?.let { lookUpAddress(app, it) }
-            // If stamping fails, carry on with the unstamped photo rather than lose it.
-            val stamped = File(shot.parentFile, "stamped_" + shot.name)
-            val src = if (runCatching { stamp(shot, stamped, ts, loc, address) }.isSuccess) stamped else shot
-
-            val gallery = runCatching { toGallery(app, src, name, ts) }.getOrNull()
-            // If shrinking fails, keep the full-size photo instead of losing it.
-            val kept = runCatching { shrink(ImageDecoder.createSource(src), dest) }.isSuccess || src.renameTo(dest)
-            if (kept) {
-                shot.delete(); stamped.delete()
-                Db(app).addPhoto(shopId, ts, loc?.latitude, loc?.longitude, address, dest.path, gallery?.toString())
-            }
-            val problem = when {
-                kept && gallery != null -> null
-                kept -> "Saved in app only"
-                gallery != null -> "Saved to Gallery only"
-                else -> "Photo not saved"
-            }
-            if (problem != null) withContext(Dispatchers.Main) { Toast.makeText(app, problem, Toast.LENGTH_SHORT).show() }
-        }
-    }
-
-    /** Copies a file into the phone's DCIM/Camera folder. IS_PENDING hides it until the copy is complete. */
-    private fun toGallery(c: Context, src: File, name: String, ts: Long): Uri {
-        val r = c.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, name)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/Camera")
-            put(MediaStore.Images.Media.DATE_TAKEN, ts)
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
-        val uri = r.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
-            ?: error("Gallery refused the photo")
-        try {
-            r.openOutputStream(uri)!!.use { out -> src.inputStream().use { it.copyTo(out) } }
-            r.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-        } catch (e: Exception) {
-            r.delete(uri, null, null)
-            throw e
-        }
-        return uri
     }
 
     /** Copies the shop's camera photos that are not saved yet, then tells the user when it is safe to delete them. */

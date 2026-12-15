@@ -145,15 +145,6 @@ fun App(
     val scope = rememberCoroutineScope()
     var label by remember { mutableStateOf(Prefs.label(ctx)) }
     var query by rememberSaveable { mutableStateOf("") }
-    // The Snap widget can't show a permission popup itself, so ask here while the app is open.
-    // Android stops showing the popup after the user declines twice; then it's Settings > Apps > Notes.
-    val askSnap = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
-    LaunchedEffect(Unit) {
-        val missing = SNAP_PERMISSIONS.filter {
-            ctx.checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        }
-        if (missing.isNotEmpty()) askSnap.launch(missing.toTypedArray())
-    }
     var editingPresets by remember { mutableStateOf(false) }
     var editingTimings by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
