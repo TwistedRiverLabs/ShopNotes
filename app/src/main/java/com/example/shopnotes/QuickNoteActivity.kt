@@ -11,6 +11,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -116,7 +119,10 @@ class QuickNoteActivity : ComponentActivity() {
                                 OutlinedTextField(
                                     value = text, onValueChange = { text = it },
                                     modifier = Modifier.weight(1f).focusRequester(focus),
-                                    placeholder = { Text("Note") }
+                                    placeholder = { Text("Note") },
+                                    // Enter saves, like the Save button.
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { save(text) })
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Button(onClick = { save(text) }) { Text("Save") }
@@ -175,9 +181,12 @@ private fun FoodPicker(label: String, items: List<String>, initialOther: String,
                 )
             }
         }
+        val hideKeyboard = rememberHideKeyboard()
         OutlinedTextField(
             other, { other = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
-            label = { Text("Other item (optional)") }, singleLine = true
+            label = { Text("Other item (optional)") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { hideKeyboard() })
         )
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = onCancel) { Text("Cancel") }
@@ -244,7 +253,8 @@ private fun StaffSteps(role: String, initialName: String, onSave: (String) -> Un
     var picked by remember { mutableStateOf(listOf<String>()) }
     var extra by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(step) { if (step != 1) runCatching { focus.requestFocus() } }
+    val hideKeyboard = rememberHideKeyboard()
+    LaunchedEffect(step) { if (step != 1) runCatching { focus.requestFocus() } else hideKeyboard() }
 
     fun finish() {
         // Keep the descriptors in the order they are shown, whatever order they were tapped in.
@@ -261,7 +271,10 @@ private fun StaffSteps(role: String, initialName: String, onSave: (String) -> Un
             0 -> Column {
                 OutlinedTextField(
                     name, { name = it }, Modifier.fillMaxWidth().padding(top = 8.dp).focusRequester(focus),
-                    label = { Text("Name") }, singleLine = true
+                    label = { Text("Name") }, singleLine = true,
+                    // Enter goes to the descriptors (no typing there, so the keyboard goes away).
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { hideKeyboard(); step = 1 })
                 )
                 // Many companies want to know how you learned the name.
                 FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -291,7 +304,9 @@ private fun StaffSteps(role: String, initialName: String, onSave: (String) -> Un
             }
             else -> OutlinedTextField(
                 extra, { extra = it }, Modifier.fillMaxWidth().padding(top = 8.dp).focusRequester(focus),
-                label = { Text("Anything else (tattoo details, uniform, accent…)") }
+                label = { Text("Anything else (tattoo details, uniform, accent…)") },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { finish() })
             )
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {

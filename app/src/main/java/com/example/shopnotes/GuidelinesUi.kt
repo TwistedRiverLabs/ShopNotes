@@ -20,6 +20,9 @@ import java.util.Locale
 
 /* Screens for a shop's guidelines: paste, review what the parser found, tick the checklist, edit buttons/timings. */
 
+private fun sortLines(text: String) =
+    inVisitOrder(text.lines().map { it.trim() }.filter { it.isNotEmpty() }).joinToString("\n")
+
 /** "Photos required: 6" from the guidelines' details, or null. */
 fun photosRequired(items: List<ShopItem>): Int? = items.firstNotNullOfOrNull {
     Regex("^Photos required: (\\d+)").find(it.text)?.groupValues?.get(1)?.toIntOrNull()
@@ -164,6 +167,7 @@ fun ReviewGuidelinesDialog(p: ParsedGuidelines, shop: Shop, replacing: Boolean, 
                     item {
                         Heading("Quick buttons for this shop (one per line)")
                         OutlinedTextField(buttons, { buttons = it }, Modifier.fillMaxWidth(), minLines = 3)
+                        TextButton(onClick = { buttons = sortLines(buttons) }) { Text("Sort in visit order") }
                         Heading("Timings for this shop")
                         Text("Label: start -> end, with an optional target: <= 5m or >= 20m",
                             style = MaterialTheme.typography.bodySmall)
@@ -215,6 +219,7 @@ fun ShopSetupDialog(ctx: Context, shop: Shop, onSave: (buttons: String?, timings
                         style = MaterialTheme.typography.bodySmall)
                     Text("Quick buttons (one per line)", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge)
                     OutlinedTextField(buttons, { buttons = it }, Modifier.fillMaxWidth(), minLines = 3)
+                    TextButton(onClick = { buttons = sortLines(buttons) }) { Text("Sort in visit order") }
                     Text("Timings  (Label: start -> end, optional <= 5m or >= 20m)", Modifier.padding(top = 8.dp),
                         style = MaterialTheme.typography.labelLarge)
                     OutlinedTextField(timings, { timings = it }, Modifier.fillMaxWidth(), minLines = 3)

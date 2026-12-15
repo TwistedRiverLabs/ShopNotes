@@ -33,6 +33,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -161,6 +163,7 @@ fun App(
     allowScreenshots: Boolean, onAllowScreenshots: (Boolean) -> Unit
 ) {
     val ctx = LocalContext.current
+    val hideKb = rememberHideKeyboard() // for the password boxes
     val db = remember { Db(ctx) }
     var tick by remember { mutableIntStateOf(0) }
     // The open shop is saved by id (a Shop can't be saved directly) so it survives the lock screen.
@@ -261,24 +264,33 @@ fun App(
         var newName by remember { mutableStateOf("") }
         var newCategory by remember { mutableStateOf(Category.Restaurant) }
         val setActive = { id: Long -> Prefs.setActive(ctx, id); active = id }
+        val hideKeyboard = rememberHideKeyboard()
+        fun addNewShop() {
+            if (newName.isNotBlank()) {
+                val id = db.addShop(newName.trim(), newCategory)
+                if (active == -1L) setActive(id)
+                newName = ""; tick++
+            }
+            hideKeyboard()
+        }
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
             Text("Shops", style = MaterialTheme.typography.headlineSmall)
             OutlinedTextField(
                 query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
                 placeholder = { Text("Search shops and notes") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { hideKeyboard() }),
                 trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("Clear") } }
             )
             if (q.isEmpty()) {
                 Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(newName, { newName = it }, Modifier.weight(1f), placeholder = { Text("New shop, e.g. Hotel A, Nov 24") })
+                    OutlinedTextField(
+                        newName, { newName = it }, Modifier.weight(1f), placeholder = { Text("New shop, e.g. Hotel A, Nov 24") },
+                        singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { addNewShop() })
+                    )
                     Spacer(Modifier.width(8.dp))
-                    Button(onClick = {
-                        if (newName.isNotBlank()) {
-                            val id = db.addShop(newName.trim(), newCategory)
-                            if (active == -1L) setActive(id)
-                            newName = ""; tick++
-                        }
-                    }) { Text("Add") }
+                    Button(onClick = { addNewShop() }) { Text("Add") }
                 }
                 CategoryPicker(newCategory, { newCategory = it })
                 LazyColumn(Modifier.weight(1f)) {
@@ -309,7 +321,9 @@ fun App(
                     label = it; Prefs.setLabel(ctx, it.ifBlank { "Notes" })
                     scope.launch { NoteWidget().updateAll(ctx) }
                 },
-                Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Widget label") }, singleLine = true
+                Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Widget label") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { hideKeyboard() })
             )
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Allow screenshots until the app locks", Modifier.weight(1f))
@@ -341,14 +355,16 @@ fun App(
                             pw, { pw = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
                             label = { Text("Password (${BackupCrypto.MIN_PASSWORD}+ characters)") }, singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { hideKb() })
                         )
                         OutlinedTextField(
                             pw2, { pw2 = it }, Modifier.fillMaxWidth().padding(top = 4.dp),
                             label = { Text("Repeat password") }, singleLine = true,
                             isError = pw2.isNotEmpty() && pw2 != pw,
                             visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { hideKb() })
                         )
                     }
                 },
@@ -390,7 +406,8 @@ fun App(
                             restorePw, { restorePw = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
                             label = { Text("Backup password") }, singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { hideKb() })
                         )
                     }
                 },
@@ -424,6 +441,7 @@ fun App(
             load ={ Prefs.presets(ctx, it).joinToString("\n") },
             save = { cat, text -> Prefs.setPresets(ctx, cat, text) },
             defaults = { DEFAULT_PRESETS.getValue(it).joinToString("\n") },
+            sort = { text -> inVisitOrder(text.lines().map { it.trim() }.filter { it.isNotEmpty() }).joinToString("\n") },
             onClose = { editingPresets = false }
         )
         if (editingTimings) CategoryTextEditor(
@@ -488,7 +506,8 @@ fun TimeNudges(onNudge: (Long) -> Unit) {
 @Composable
 fun CategoryTextEditor(
     title: String, startCat: Category, load: (Category) -> String, save: (Category, String) -> Unit,
-    defaults: (Category) -> String, onClose: () -> Unit, help: String? = null
+    defaults: (Category) -> String, onClose: () -> Unit, help: String? = null,
+    sort: ((String) -> String)? = null,
 ) {
     var cat by remember { mutableStateOf(startCat) }
     val drafts = remember { mutableStateMapOf<Category, String>() }
@@ -510,6 +529,7 @@ fun CategoryTextEditor(
         },
         dismissButton = {
             Row {
+                if (sort != null) TextButton(onClick = { drafts[cat] = sort(drafts[cat] ?: load(cat)) }) { Text("Sort") }
                 TextButton(onClick = { drafts[cat] = defaults(cat) }) { Text("Reset") }
                 TextButton(onClick = onClose) { Text("Cancel") }
             }
@@ -543,6 +563,11 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
     var renameText by remember { mutableStateOf("") }
     var showTimings by remember { mutableStateOf(false) }
     var showReport by remember { mutableStateOf(false) }
+    val hideKeyboard = rememberHideKeyboard()
+    fun addDraft() {
+        if (draft.isNotBlank()) { db.addNote(shop.id, draft.trim()); draft = ""; tick++ }
+        hideKeyboard()
+    }
     // Guidelines: the checklist from the shop's guidelines page, and the screens to add or change it.
     val guideItems = remember(tick) { db.items(shop.id) }
     var guidesOpen by rememberSaveable { mutableStateOf(true) }
@@ -603,11 +628,14 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
             Text("Deletes automatically on $it", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall)
         }
         Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("Add note") })
+            // The keyboard's Enter key adds the note (and closes the keyboard), same as the Add button.
+            OutlinedTextField(
+                draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("Add note") },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { addDraft() })
+            )
             Spacer(Modifier.width(8.dp))
-            Button(onClick = {
-                if (draft.isNotBlank()) { db.addNote(shop.id, draft.trim()); draft = ""; tick++ }
-            }) { Text("Add") }
+            Button(onClick = { addDraft() }) { Text("Add") }
         }
         if (!photoAccess) {
             TextButton(onClick = { askPhotos.launch(photoPermissions()) }) { Text("Show Timestamp Camera photos") }
@@ -757,7 +785,11 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
             title = { Text("Edit note") },
             text = {
                 Column {
-                    OutlinedTextField(editText, { editText = it }, Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        editText, { editText = it }, Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { hideKeyboard() })
+                    )
                     Text(
                         "Time: ${fmt(editTs)}" + if (editTs != n.ts) "  (was ${fmt(n.ts)})" else "",
                         Modifier.padding(top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge
@@ -784,7 +816,11 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
         AlertDialog(
             onDismissRequest = { renaming = false },
             title = { Text("Rename shop") },
-            text = { OutlinedTextField(renameText, { renameText = it }, singleLine = true) },
+            text = {
+                OutlinedTextField(renameText, { renameText = it }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { hideKeyboard() }))
+            },
             confirmButton = {
                 TextButton(onClick = {
                     val n = renameText.trim()

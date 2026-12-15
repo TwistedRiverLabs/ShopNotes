@@ -322,6 +322,6 @@ object Guidelines {
         defaultTimings.lines().filter { it.isNotBlank() }
             .filter { it.substringBefore(':').trim().lowercase() !in covered }
             .forEach { rules += it.trim() }
-        return buttons to rules.joinToString("\n")
+        return inVisitOrder(buttons) to rules.joinToString("\n")
     }
 }
