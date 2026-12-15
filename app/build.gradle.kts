@@ -23,6 +23,14 @@ android {
     // IDE sync (e.g. VS Code's Gradle extension) sets up Compose Preview tasks for every build type,
     // which fail unless unit tests are on and include Android resources (see androidComponents below).
     testOptions { unitTests { isIncludeAndroidResources = true } }
+    buildTypes {
+        release {
+            isMinifyEnabled = true      // R8: strip unused code
+            isShrinkResources = true    // then strip unused resources
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            signingConfig = signingConfigs.getByName("debug") // test only, until the upload key exists
+        }
+    }
 }
 
 androidComponents {
