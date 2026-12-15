@@ -222,6 +222,11 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 6) {
         return out
     }
 
+    /** The Gallery copy of one Shop Photo picture, found by the path of the app's copy; null for any other photo. */
+    fun galleryUri(path: String): String? =
+        readableDatabase.rawQuery("SELECT gallery_uri FROM photos WHERE path=?", arrayOf(path))
+            .use { if (it.moveToFirst()) it.getString(0) else null }
+
     /** Drops a Shop Photo picture's record, matched by the path of the app's copy. */
     fun deletePhoto(path: String) {
         writableDatabase.delete("photos", "path=?", arrayOf(path))

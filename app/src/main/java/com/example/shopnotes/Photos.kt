@@ -94,11 +94,24 @@ object PhotoStore {
     fun removed(c: Context, shopId: Long): Set<String> =
         removedFile(c, shopId).takeIf { it.exists() }?.readLines()?.filter { it.isNotBlank() }?.toSet().orEmpty()
 
-    /** Takes a photo out of the shop: deletes the app's copy and hides the camera original. The original is not touched. */
-    fun remove(c: Context, shopId: Long, p: Photo) {
+    /** True when removing this photo also deletes it from the Gallery: only Shop Photo pictures, never Timestamp Camera's. */
+    fun hasGalleryCopy(c: Context, p: Photo): Boolean = p.file?.let { Db(c).galleryUri(it.path) } != null
+
+    /**
+     * Takes a photo out of the shop: deletes the app's copy and hides the camera original. A Shop Photo picture's
+     * Gallery copy is deleted too; a Timestamp Camera original is not touched. Returns the Gallery copy if Android
+     * wants the user to approve deleting it (after a reinstall the app no longer owns it), else null.
+     */
+    fun remove(c: Context, shopId: Long, p: Photo): Uri? {
         dir(c, shopId).mkdirs()
+        // Hidden even if the Gallery copy stays (the user declines), so it doesn't come back on the next refresh.
         removedFile(c, shopId).appendText(p.name.substringBeforeLast('.') + "\n")
-        p.file?.let { f -> f.delete(); Db(c).deletePhoto(f.path) }
+        val f = p.file ?: return null
+        val db = Db(c)
+        val gallery = db.galleryUri(f.path)?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        f.delete(); db.deletePhoto(f.path)
+        // 0 rows deleted just means the user already deleted it from the Gallery.
+        return gallery?.let { u -> try { c.contentResolver.delete(u, null, null); null } catch (e: SecurityException) { u } }
     }
 
     /** Shrinks one camera photo into the shop's folder. */

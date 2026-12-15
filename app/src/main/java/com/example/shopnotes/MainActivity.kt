@@ -801,13 +801,30 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
             dismissButton = { TextButton(onClick = { db.deleteNote(n.id); editing = null; tick++ }) { Text("Delete note") } }
         )
     }
+    // Approval for deleting a Shop Photo picture's Gallery copy the app no longer owns (after a reinstall).
+    val askDeleteGallery = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        if (r.resultCode != android.app.Activity.RESULT_OK)
+            Toast.makeText(ctx, "Removed from the shop; the copy in your photo album was kept", Toast.LENGTH_LONG).show()
+    }
     deletingPhoto?.let { p ->
+        val inGallery = remember(p) { PhotoStore.hasGalleryCopy(ctx, p) }
         AlertDialog(
             onDismissRequest = { deletingPhoto = null },
             title = { Text("Delete this photo from the shop?") },
-            text = { Text("It won't show here or be exported. The original in your camera folder is not touched.") },
+            text = {
+                Text(
+                    if (inGallery) "It won't show here or be exported, and it's also deleted from your photo album."
+                    else "It won't show here or be exported. The original in your camera folder is not touched."
+                )
+            },
             confirmButton = {
-                TextButton(onClick = { PhotoStore.remove(ctx, shop.id, p); deletingPhoto = null; tick++ }) { Text("Delete") }
+                TextButton(onClick = {
+                    val needOk = PhotoStore.remove(ctx, shop.id, p)
+                    deletingPhoto = null; tick++
+                    if (needOk != null) askDeleteGallery.launch(
+                        IntentSenderRequest.Builder(MediaStore.createDeleteRequest(ctx.contentResolver, listOf(needOk)).intentSender).build()
+                    )
+                }) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { deletingPhoto = null }) { Text("Cancel") } }
         )
