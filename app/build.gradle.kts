@@ -12,8 +12,8 @@ android {
         applicationId = "com.mysteryshopnotes.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 3
-        versionName = "2.1"
+        versionCode = 4
+        versionName = "2.2"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -42,4 +42,9 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.glance:glance-appwidget:1.2.0")
+
+    // CameraX: takes the Snap photo with no viewfinder on screen.
+    val camerax = "1.6.1"
+    implementation("androidx.camera:camera-camera2:$camerax")   // the camera engine
+    implementation("androidx.camera:camera-lifecycle:$camerax") // opens/closes the camera with the activity
 }

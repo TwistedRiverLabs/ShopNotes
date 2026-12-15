@@ -25,8 +25,8 @@ private fun like(q: String) =
 fun fmt(ts: Long): String =
     SimpleDateFormat("MMM d, HH:mm:ss", Locale.getDefault()).format(Date(ts))
 
-// Photos from the old Mark (Snap) widget, removed in 2.1. The table stays so installs that used it
-// keep working (removing a photo still clears its row), but nothing new is added to it.
+// Snap photos. Each is saved twice: a private copy (path) and a Gallery copy (gallery_uri).
+// lat/lng/address stay NULL when no location fix is available; gallery_uri stays NULL if the copy failed.
 private const val CREATE_PHOTOS =
     "CREATE TABLE photos(id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INTEGER NOT NULL, ts INTEGER NOT NULL, " +
         "lat REAL, lng REAL, address TEXT, path TEXT NOT NULL, gallery_uri TEXT)"
@@ -42,7 +42,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 4) {
         if (o < 2) db.execSQL("ALTER TABLE shops ADD COLUMN category TEXT NOT NULL DEFAULT 'Restaurant'")
         // v2 -> v3: shops can be marked complete.
         if (o < 3) db.execSQL("ALTER TABLE shops ADD COLUMN done INTEGER NOT NULL DEFAULT 0")
-        // v3 -> v4: Snap photos (feature removed in 2.1; table kept).
+        // v3 -> v4: Snap photos.
         if (o < 4) db.execSQL(CREATE_PHOTOS)
     }
 
@@ -111,7 +111,16 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 4) {
         writableDatabase.delete("shops", "id=?", arrayOf(id.toString()))
     }
 
-    /** Drops an old Mark photo's record, matched by the path of the app's copy. */
+    /** Records a Mark photo. lat/lng/address are null when there was no location fix. */
+    fun addPhoto(shopId: Long, ts: Long, lat: Double?, lng: Double?, address: String?, path: String, galleryUri: String?) {
+        writableDatabase.insert("photos", null, ContentValues().apply {
+            put("shop_id", shopId); put("ts", ts)
+            put("lat", lat); put("lng", lng); put("address", address)
+            put("path", path); put("gallery_uri", galleryUri)
+        })
+    }
+
+    /** Drops a Mark photo's record, matched by the path of the app's copy. */
     fun deletePhoto(path: String) {
         writableDatabase.delete("photos", "path=?", arrayOf(path))
     }
