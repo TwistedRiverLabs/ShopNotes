@@ -21,8 +21,15 @@ data class Shop(val id: Long, val name: String, val category: Category = Categor
                 val completedAt: Long? = null, val buttons: String? = null, val timings: String? = null,
                 val dueHours: Int? = null)
 
-/** A line from the shop's guidelines. kind: "detail" (fee, date…), "check" (tick off), "question" (watch for). */
-data class ShopItem(val id: Long, val shopId: Long, val kind: String, val section: String, val text: String, val done: Boolean = false)
+/**
+ * A line from the shop's guidelines. kind: "detail" (fee, date…), "check" (tick off), "question" (a form question).
+ * answer: for questions, "Yes", "No" or "N/A" once you've tapped one; null while unanswered.
+ */
+data class ShopItem(val id: Long, val shopId: Long, val kind: String, val section: String, val text: String,
+                    val done: Boolean = false, val answer: String? = null)
+
+/** The answers a form question can have, in the order the buttons show them. */
+val ANSWERS = listOf("Yes", "No", "N/A")
 data class Note(val id: Long, val shopId: Long, val ts: Long, val text: String)
 data class Hit(val note: Note, val shop: Shop)
 
@@ -50,9 +57,9 @@ private fun readShop(c: android.database.Cursor, from: Int = 0) = Shop(
 
 private const val CREATE_ITEMS =
     "CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INTEGER NOT NULL, kind TEXT NOT NULL, " +
-        "section TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)"
+        "section TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, answer TEXT)"
 
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 6) {
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE shops(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'Restaurant', done INTEGER NOT NULL DEFAULT 0, completed_at INTEGER, buttons TEXT, timings TEXT, due_hours INTEGER)")
         db.execSQL("CREATE TABLE notes(id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INTEGER NOT NULL, ts INTEGER NOT NULL, text TEXT NOT NULL)")
@@ -79,6 +86,9 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 6) {
             db.execSQL("ALTER TABLE shops ADD COLUMN due_hours INTEGER")
             db.execSQL(CREATE_ITEMS)
         }
+        // v6 -> v7: Yes / No / N/A answers on form questions. (A v5-or-older database got the column
+        // just above, because CREATE_ITEMS already includes it; adding it twice would fail.)
+        if (o == 6) db.execSQL("ALTER TABLE items ADD COLUMN answer TEXT")
     }
 
     fun addShop(name: String, category: Category): Long =
@@ -182,9 +192,10 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 6) {
     fun items(shopId: Long): List<ShopItem> {
         val out = mutableListOf<ShopItem>()
         readableDatabase.rawQuery(
-            "SELECT id,shop_id,kind,section,text,done FROM items WHERE shop_id=? ORDER BY id", arrayOf(shopId.toString())
+            "SELECT id,shop_id,kind,section,text,done,answer FROM items WHERE shop_id=? ORDER BY id", arrayOf(shopId.toString())
         ).use {
-            while (it.moveToNext()) out += ShopItem(it.getLong(0), it.getLong(1), it.getString(2), it.getString(3), it.getString(4), it.getInt(5) == 1)
+            while (it.moveToNext()) out += ShopItem(it.getLong(0), it.getLong(1), it.getString(2), it.getString(3), it.getString(4),
+                it.getInt(5) == 1, it.getString(6))
         }
         return out
     }
@@ -193,13 +204,26 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 6) {
         writableDatabase.update("items", ContentValues().apply { put("done", if (done) 1 else 0) }, "id=?", arrayOf(id.toString()))
     }
 
-    /** Swaps the shop's guideline items for new ones, all or nothing (like DELETE + INSERT in one transaction). */
+    /** answer: "Yes", "No", "N/A", or null to clear it. */
+    fun setItemAnswer(id: Long, answer: String?) {
+        writableDatabase.update("items", ContentValues().apply { put("answer", answer) }, "id=?", arrayOf(id.toString()))
+    }
+
+    /**
+     * Swaps the shop's guideline items for new ones, all or nothing (like DELETE + INSERT in one transaction).
+     * Ticks and answers carry over to any line that is still there word for word ("Paste again" keeps your work),
+     * like a LEFT JOIN of the new lines to the old ones on (kind, text).
+     */
     fun replaceItems(shopId: Long, items: List<ShopItem>) {
+        val old = items(shopId).associateBy { it.kind to it.text }
         val w = writableDatabase
         w.beginTransaction()
         try {
             w.delete("items", "shop_id=?", arrayOf(shopId.toString()))
-            items.forEach { insertItem(w, shopId, it) }
+            items.forEach { new ->
+                val was = old[new.kind to new.text]
+                insertItem(w, shopId, if (was == null) new else new.copy(done = new.done || was.done, answer = new.answer ?: was.answer))
+            }
             w.setTransactionSuccessful()
         } finally {
             w.endTransaction()
@@ -209,7 +233,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 6) {
     private fun insertItem(w: SQLiteDatabase, shopId: Long, i: ShopItem) {
         w.insertOrThrow("items", null, ContentValues().apply {
             put("shop_id", shopId); put("kind", i.kind); put("section", i.section); put("text", i.text)
-            put("done", if (i.done) 1 else 0)
+            put("done", if (i.done) 1 else 0); put("answer", i.answer)
         })
     }
 

@@ -97,7 +97,13 @@ fun reportText(shop: Shop, notes: List<Note>, timings: List<Timing>, photoCount:
             val timing = Guidelines.subject(q.text)?.takeIf { ASKS_TIME.containsMatchIn(q.text) }
                 ?.let { Guidelines.timingLabel(it) }
                 ?.let { label -> measured.lastOrNull { it.label.equals(label, true) && it.end != null } }
-            out.appendLine(q.text)
+            // Your answer, or for an unanswered timing question with a target, what the timing says.
+            val auto = if (q.answer == null && timing?.met != null) (if (timing.met == true) "Yes" else "No") else null
+            out.appendLine(q.text + when {
+                q.answer != null -> "  ${q.answer}"
+                auto != null -> "  $auto (from timing)"
+                else -> ""
+            })
             when {
                 // A timing question: how long, the target, and the two times.
                 timing != null -> out.appendLine("   → ${duration(timing.millis!!)}${targetMark(timing)} " +

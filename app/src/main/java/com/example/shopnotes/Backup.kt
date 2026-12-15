@@ -33,7 +33,8 @@ import java.util.zip.ZipOutputStream
 object Backup {
     // 2: shops carry "completed", the time they were first completed.
     // 3: shops carry their guidelines: "buttons", "timings", "dueHours" and "items" (details, checklist, questions).
-    private const val FORMAT = 3
+    // 4: form question items carry "answer" (Yes / No / N/A).
+    private const val FORMAT = 4
     private const val DATA = "shopnotes.json"
     private val PHOTO_ENTRY = Regex("""^photos/(\d+)/([A-Za-z0-9_.\-]+\.jpg)$""")
     // Each shop's list of photos deleted from it (see PhotoStore.remove), so they stay hidden after a restore.
@@ -65,7 +66,8 @@ object Backup {
             s.dueHours?.let { o.put("dueHours", it) }
             val items = JSONArray()
             db.items(s.id).forEach { i ->
-                items.put(JSONObject().put("kind", i.kind).put("section", i.section).put("text", i.text).put("done", i.done))
+                items.put(JSONObject().put("kind", i.kind).put("section", i.section).put("text", i.text).put("done", i.done)
+                    .apply { if (i.answer != null) put("answer", i.answer) })
             }
             if (items.length() > 0) o.put("items", items)
             shops.put(o)
@@ -229,7 +231,8 @@ object Backup {
             val items = o.optJSONArray("items") ?: JSONArray()
             itemsByShop[o.getLong("id")] = (0 until items.length()).map { j ->
                 val it = items.getJSONObject(j)
-                ShopItem(0, 0, it.getString("kind"), it.optString("section"), it.getString("text"), it.optBoolean("done"))
+                ShopItem(0, 0, it.getString("kind"), it.optString("section"), it.getString("text"), it.optBoolean("done"),
+                    it.optString("answer").ifEmpty { null })
             }
             Shop(o.getLong("id"), o.getString("name"), Category.of(o.optString("category")), done, completed,
                 o.optString("buttons").ifEmpty { null }, o.optString("timings").ifEmpty { null },

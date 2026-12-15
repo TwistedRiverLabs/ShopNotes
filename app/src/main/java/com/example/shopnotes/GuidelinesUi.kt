@@ -39,6 +39,7 @@ fun reportDue(shop: Shop, notes: List<Note>): String? {
 fun LazyListScope.guidelinesItems(
     items: List<ShopItem>, expanded: Boolean, questionsOpen: Boolean,
     onExpand: () -> Unit, onQuestions: () -> Unit, onTick: (ShopItem, Boolean) -> Unit,
+    onAnswer: (ShopItem, String?) -> Unit,
     onPaste: () -> Unit, onSetup: () -> Unit,
 ) {
     if (items.isEmpty()) {
@@ -78,14 +79,15 @@ fun LazyListScope.guidelinesItems(
     if (questions.isNotEmpty()) {
         item {
             TextButton(onClick = onQuestions) {
-                Text((if (questionsOpen) "Hide" else "Show") + " form questions to watch for (${questions.size})")
+                Text((if (questionsOpen) "Hide" else "Show") +
+                    " form questions (${questions.count { it.answer != null }}/${questions.size} answered)")
             }
         }
         if (questionsOpen) questions.forEachIndexed { i, q ->
             if (q.section.isNotEmpty() && (i == 0 || questions[i - 1].section != q.section)) item {
                 Text(q.section, Modifier.padding(top = 8.dp, start = 4.dp), style = MaterialTheme.typography.labelLarge)
             }
-            item(key = "q${q.id}") { TickRow(q, onTick) }
+            item(key = "q${q.id}") { QuestionRow(q, onAnswer) }
         }
     }
     item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
@@ -96,6 +98,24 @@ fun TickRow(i: ShopItem, onTick: (ShopItem, Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onTick(i, !i.done) }, verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = i.done, onCheckedChange = { onTick(i, it) })
         Text(i.text, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** A form question with Yes / No / N/A buttons. Tapping the chosen answer again clears it. */
+@Composable
+fun QuestionRow(q: ShopItem, onAnswer: (ShopItem, String?) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp)) {
+        Text(q.text, style = MaterialTheme.typography.bodySmall)
+        Row {
+            ANSWERS.forEach { a ->
+                FilterChip(
+                    selected = q.answer == a,
+                    onClick = { onAnswer(q, if (q.answer == a) null else a) },
+                    label = { Text(a) },
+                    modifier = Modifier.padding(end = 6.dp)
+                )
+            }
+        }
     }
 }
 

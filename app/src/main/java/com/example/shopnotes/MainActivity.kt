@@ -645,6 +645,7 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
                 guideItems, guidesOpen, questionsOpen,
                 onExpand = { guidesOpen = !guidesOpen }, onQuestions = { questionsOpen = !questionsOpen },
                 onTick = { i, done -> db.setItemDone(i.id, done); tick++ },
+                onAnswer = { i, a -> db.setItemAnswer(i.id, a); tick++ },
                 onPaste = { pasting = true }, onSetup = { editingSetup = true }
             )
             items(timeline) { item ->
