@@ -51,7 +51,7 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.glance:glance-appwidget:1.2.0")
 
-    // CameraX: takes the Snap photo with no viewfinder on screen.
+    // CameraX: takes the Shop Photo picture.
     val camerax = "1.6.1"
     implementation("androidx.camera:camera-camera2:$camerax")   // the camera engine
     implementation("androidx.camera:camera-lifecycle:$camerax") // opens/closes the camera with the activity
