@@ -34,10 +34,10 @@ fun reportText(shop: Shop, notes: List<Note>, timings: List<Timing>, photoCount:
         out.appendLine().appendLine("TIMINGS")
         measured.forEach { x ->
             val e = x.end
-            out.appendLine(
+            val line =
                 if (e == null) "${x.label}: no end recorded (started ${t(x.start!!.ts)})"
                 else "${x.label}: ${duration(x.millis!!)} (${t(x.start!!.ts)} to ${t(e.ts)})"
-            )
+            out.appendLine(line + targetMark(x)) // e.g. "  ✓ target 5m"
         }
     }
 

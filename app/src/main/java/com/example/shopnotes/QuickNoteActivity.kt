@@ -30,11 +30,12 @@ class QuickNoteActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val db = Db(this)
         val activeShop = db.shop(Prefs.activeId(this))
-        val presets = Prefs.presets(this, activeShop?.category ?: Category.Restaurant)
+        // The shop's own buttons from its guidelines, else its category's.
+        val presets = activeShop?.let { buttonsFor(this, it) } ?: Prefs.presets(this, Category.Restaurant)
         val notes = activeShop?.let { db.notes(it.id) }.orEmpty()
         // Waits that have started but not finished, e.g. drinks ordered but not yet arrived.
         val open = activeShop?.let { s ->
-            computeTimings(notes, parseRules(Prefs.timingRules(this, s.category))).filter { it.start != null && it.end == null }
+            computeTimings(notes, parseRules(rulesFor(this, s))).filter { it.start != null && it.end == null }
         }.orEmpty()
         val last = notes.maxByOrNull { it.ts }
         setContent {

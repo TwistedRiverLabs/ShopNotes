@@ -63,6 +63,8 @@ class MainActivity : FragmentActivity() {
     // The file picker sends the app to the background, which locks it and removes App() from the screen.
     // So the picker is registered here on the activity, and the chosen file waits until the app is unlocked again.
     private var restoreUri by mutableStateOf<Uri?>(null)
+    // Guidelines text shared from the browser. Like restoreUri, it waits until the app is unlocked.
+    private var sharedText by mutableStateOf<String?>(null)
     private val pickBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { restoreUri = it }
     // The export is written as soon as a location is chosen, so it does not depend on the app being unlocked.
     // The password typed in the Export dialog waits here while the "Save to" screen is open.
@@ -81,6 +83,10 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Only on a fresh start, so turning the phone doesn't offer the same shared text again.
+        if (savedInstanceState == null && intent?.action == Intent.ACTION_SEND) {
+            sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
+        }
         // Blanks the recent-apps preview and blocks screenshots of this app.
         setScreenshots(false)
         setContent {
@@ -94,6 +100,8 @@ class MainActivity : FragmentActivity() {
                         onSaveBackup = { pw -> exportPassword = pw; saveBackup.launch(Backup.fileName()) },
                         onPickBackup = { pickBackup.launch(arrayOf("application/zip", "application/json", "application/octet-stream", "*/*")) },
                         onRestoreHandled = { restoreUri = null },
+                        sharedText = sharedText,
+                        onSharedHandled = { sharedText = null },
                         allowScreenshots = allowScreenshots,
                         onAllowScreenshots = { setScreenshots(it) }
                     ) } else Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.Center) {
@@ -149,6 +157,7 @@ class MainActivity : FragmentActivity() {
 @Composable
 fun App(
     restoreUri: Uri?, onSaveBackup: (CharArray) -> Unit, onPickBackup: () -> Unit, onRestoreHandled: () -> Unit,
+    sharedText: String?, onSharedHandled: () -> Unit,
     allowScreenshots: Boolean, onAllowScreenshots: (Boolean) -> Unit
 ) {
     val ctx = LocalContext.current
@@ -210,6 +219,36 @@ fun App(
     var editingTimings by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     val shop = open
+
+    // Guidelines opened from it are handed to that shop's screen, which shows the review.
+    var incoming by remember { mutableStateOf<String?>(null) }
+    if (sharedText != null) {
+        val choices = remember(sharedText, tick) { db.shops().sortedBy { it.done } }
+        AlertDialog(
+            onDismissRequest = onSharedHandled,
+            title = { Text("Add these guidelines to") },
+            text = {
+                LazyColumn {
+                    item {
+                        TextButton(onClick = {
+                            // A new shop named after the restaurant or venue on the page.
+                            val p = Guidelines.parse(sharedText, Category.Restaurant, { Prefs.presets(ctx, it) }, { Prefs.timingRules(ctx, it) })
+                            val id = db.addShop(p.name ?: "New shop", p.category ?: Category.Restaurant)
+                            if (active == -1L) { Prefs.setActive(ctx, id); active = id }
+                            incoming = sharedText; open = db.shop(id); tick++; onSharedHandled()
+                        }) { Text("New shop") }
+                    }
+                    items(choices) { s ->
+                        TextButton(onClick = { incoming = sharedText; open = s; onSharedHandled() }) {
+                            Text(s.name + if (s.done) " (completed)" else "")
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = onSharedHandled) { Text("Cancel") } }
+        )
+    }
 
     BackHandler(shop != null) { open = null }
     BackHandler(shop == null && query.isNotEmpty()) { query = "" }
@@ -397,7 +436,8 @@ fun App(
             defaults = { DEFAULT_TIMINGS.getValue(it) },
             onClose = { editingTimings = false }
         )
-    } else {
+    } else key(shop.id) {
+        // key(): a different shop gets a fresh screen, so nothing from the previous one is remembered.
         NotesScreen(shop, db, shop.id == active,
             onSetActive = { Prefs.setActive(ctx, shop.id); active = shop.id },
             onBack = { open = null },
@@ -408,7 +448,10 @@ fun App(
                 // A finished shop should not keep catching widget notes.
                 if (done && active == shop.id) { Prefs.setActive(ctx, -1L); active = -1L }
             },
-            onDelete = { deleteShops(listOf(shop.id), auto = false) })
+            onDelete = { deleteShops(listOf(shop.id), auto = false) },
+            incomingGuidelines = incoming,
+            onGuidelinesTaken = { incoming = null },
+            onReload = { open = db.shop(shop.id); tick++ })
     }
 }
 
@@ -486,7 +529,8 @@ fun CategoryPicker(selected: Category, onSelect: (Category) -> Unit, modifier: M
 
 @Composable
 fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, onBack: () -> Unit, onRenamed: (String) -> Unit,
-                onCategoryChanged: (Category) -> Unit, onDoneChanged: (Boolean) -> Unit, onDelete: () -> Unit) {
+                onCategoryChanged: (Category) -> Unit, onDoneChanged: (Boolean) -> Unit, onDelete: () -> Unit,
+                incomingGuidelines: String?, onGuidelinesTaken: () -> Unit, onReload: () -> Unit) {
     val ctx = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
     val notes = remember(tick) { db.notes(shop.id) }
@@ -499,6 +543,18 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
     var renameText by remember { mutableStateOf("") }
     var showTimings by remember { mutableStateOf(false) }
     var showReport by remember { mutableStateOf(false) }
+    // Guidelines: the checklist from the shop's guidelines page, and the screens to add or change it.
+    val guideItems = remember(tick) { db.items(shop.id) }
+    var guidesOpen by rememberSaveable { mutableStateOf(true) }
+    var questionsOpen by rememberSaveable { mutableStateOf(false) }
+    var pasting by remember { mutableStateOf(false) }
+    var review by remember { mutableStateOf<ParsedGuidelines?>(null) }
+    var editingSetup by remember { mutableStateOf(false) }
+    fun readGuidelines(text: String) =
+        Guidelines.parse(text, shop.category, { Prefs.presets(ctx, it) }, { Prefs.timingRules(ctx, it) })
+    LaunchedEffect(incomingGuidelines) {
+        if (incomingGuidelines != null) { review = readGuidelines(incomingGuidelines); onGuidelinesTaken() }
+    }
     var editTs by remember { mutableLongStateOf(0L) }
     var deletingPhoto by remember { mutableStateOf<Photo?>(null) }
     var photoAccess by remember { mutableStateOf(hasPhotoAccess(ctx)) }
@@ -539,6 +595,10 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
             Spacer(Modifier.width(8.dp))
             OutlinedButton(onClick = { showReport = true }) { Text("Report") }
         }
+        reportDue(shop, notes)?.let {
+            Text("Report due by $it", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary)
+        }
         Retention.deleteDate(shop)?.let {
             Text("Deletes automatically on $it", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall)
         }
@@ -553,6 +613,12 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
             TextButton(onClick = { askPhotos.launch(photoPermissions()) }) { Text("Show Timestamp Camera photos") }
         }
         LazyColumn {
+            guidelinesItems(
+                guideItems, guidesOpen, questionsOpen,
+                onExpand = { guidesOpen = !guidesOpen }, onQuestions = { questionsOpen = !questionsOpen },
+                onTick = { i, done -> db.setItemDone(i.id, done); tick++ },
+                onPaste = { pasting = true }, onSetup = { editingSetup = true }
+            )
             items(timeline) { item ->
                 when (item) {
                     is Note -> Card(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable {
@@ -582,7 +648,21 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
         }
     }
 
-    fun shopTimings() = computeTimings(notes, parseRules(Prefs.timingRules(ctx, shop.category))) + foodItemTimings(notes)
+    fun shopTimings() = computeTimings(notes, parseRules(rulesFor(ctx, shop))) + foodItemTimings(notes)
+    if (pasting) PasteGuidelinesDialog(ctx, onRead = { review = readGuidelines(it); pasting = false }, onDismiss = { pasting = false })
+    review?.let { p ->
+        ReviewGuidelinesDialog(p, shop, replacing = guideItems.isNotEmpty(), onDismiss = { review = null }, onSave = { r ->
+            db.replaceItems(shop.id, r.items)
+            db.setSetup(shop.id, r.buttons.ifBlank { null }, r.timings.ifBlank { null }, r.dueHours)
+            r.rename?.let { db.renameShop(shop.id, it) }
+            r.category?.let { db.setCategory(shop.id, it) }
+            review = null; tick++; onReload()
+        })
+    }
+    if (editingSetup) ShopSetupDialog(ctx, shop, onDismiss = { editingSetup = false }, onSave = { b, t ->
+        db.setSetup(shop.id, b?.ifBlank { null }, t?.ifBlank { null }, shop.dueHours)
+        editingSetup = false; onReload()
+    })
     if (showReport) {
         val report = remember(notes, photos, shop) { reportText(shop, notes, shopTimings(), photos.size) }
         AlertDialog(

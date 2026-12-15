@@ -31,7 +31,9 @@ import java.util.zip.ZipOutputStream
  * were saved in the app.
  */
 object Backup {
-    private const val FORMAT = 2 // 2: shops carry "completed", the time they were first completed
+    // 2: shops carry "completed", the time they were first completed.
+    // 3: shops carry their guidelines: "buttons", "timings", "dueHours" and "items" (details, checklist, questions).
+    private const val FORMAT = 3
     private const val DATA = "shopnotes.json"
     private val PHOTO_ENTRY = Regex("""^photos/(\d+)/([A-Za-z0-9_.\-]+\.jpg)$""")
     // Each shop's list of photos deleted from it (see PhotoStore.remove), so they stay hidden after a restore.
@@ -58,6 +60,14 @@ object Backup {
             val o = JSONObject().put("id", s.id).put("name", s.name).put("category", s.category.name)
                 .put("done", s.done).put("notes", notes)
             s.completedAt?.let { o.put("completed", it) }
+            s.buttons?.let { o.put("buttons", it) }
+            s.timings?.let { o.put("timings", it) }
+            s.dueHours?.let { o.put("dueHours", it) }
+            val items = JSONArray()
+            db.items(s.id).forEach { i ->
+                items.put(JSONObject().put("kind", i.kind).put("section", i.section).put("text", i.text).put("done", i.done))
+            }
+            if (items.length() > 0) o.put("items", items)
             shops.put(o)
         }
         val prefs = JSONObject()
@@ -209,13 +219,21 @@ object Backup {
     fun restore(c: Context, db: Db, b: Contents) {
         val arr = b.json.getJSONArray("shops")
         val now = System.currentTimeMillis()
+        val itemsByShop = mutableMapOf<Long, List<ShopItem>>()
         val shops = (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             val notes = o.optJSONArray("notes") ?: JSONArray()
             val done = o.optBoolean("done")
             // Backups from before format 2 have no completion time: a completed shop's 90 days start now.
             val completed = if (o.has("completed")) o.getLong("completed") else if (done) now else null
-            Shop(o.getLong("id"), o.getString("name"), Category.of(o.optString("category")), done, completed) to
+            val items = o.optJSONArray("items") ?: JSONArray()
+            itemsByShop[o.getLong("id")] = (0 until items.length()).map { j ->
+                val it = items.getJSONObject(j)
+                ShopItem(0, 0, it.getString("kind"), it.optString("section"), it.getString("text"), it.optBoolean("done"))
+            }
+            Shop(o.getLong("id"), o.getString("name"), Category.of(o.optString("category")), done, completed,
+                o.optString("buttons").ifEmpty { null }, o.optString("timings").ifEmpty { null },
+                if (o.has("dueHours")) o.getInt("dueHours") else null) to
                 (0 until notes.length()).map { j ->
                     val n = notes.getJSONObject(j)
                     Note(0, 0, n.getLong("ts"), n.getString("text"))
@@ -236,7 +254,7 @@ object Backup {
                     }
                 }
             }
-            db.replaceAll(shops)
+            db.replaceAll(shops, itemsByShop)
         } catch (t: Throwable) {
             staging.deleteRecursively()
             throw t
