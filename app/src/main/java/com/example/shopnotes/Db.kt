@@ -14,7 +14,22 @@ enum class Category { Restaurant, Bar, Hotel, Store;
     }
 }
 
-data class Shop(val id: Long, val name: String, val category: Category = Category.Restaurant, val done: Boolean = false)
+// completedAt: when the shop was FIRST marked complete. Reopening doesn't clear it, so the 90-day timer keeps running.
+// buttons / timings: this shop's own quick buttons and timing rules (from its guidelines), or null to use the
+// category's. dueHours: how long after the visit the report is due.
+data class Shop(val id: Long, val name: String, val category: Category = Category.Restaurant, val done: Boolean = false,
+                val completedAt: Long? = null, val buttons: String? = null, val timings: String? = null,
+                val dueHours: Int? = null)
+
+/**
+ * A line from the shop's guidelines. kind: "detail" (fee, date…), "check" (tick off), "question" (a form question).
+ * answer: for questions, "Yes", "No" or "N/A" once you've tapped one; null while unanswered.
+ */
+data class ShopItem(val id: Long, val shopId: Long, val kind: String, val section: String, val text: String,
+                    val done: Boolean = false, val answer: String? = null)
+
+/** The answers a form question can have, in the order the buttons show them. */
+val ANSWERS = listOf("Yes", "No", "N/A")
 data class Note(val id: Long, val shopId: Long, val ts: Long, val text: String)
 data class Hit(val note: Note, val shop: Shop)
 
@@ -25,25 +40,55 @@ private fun like(q: String) =
 fun fmt(ts: Long): String =
     SimpleDateFormat("MMM d, HH:mm:ss", Locale.getDefault()).format(Date(ts))
 
-// Snap photos. Each is saved twice: a private copy (path) and a Gallery copy (gallery_uri).
+// Shop Photo pictures. Each is saved twice: a private copy (path) and a Gallery copy (gallery_uri).
 // lat/lng/address stay NULL when no location fix is available; gallery_uri stays NULL if the copy failed.
 private const val CREATE_PHOTOS =
     "CREATE TABLE photos(id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INTEGER NOT NULL, ts INTEGER NOT NULL, " +
         "lat REAL, lng REAL, address TEXT, path TEXT NOT NULL, gallery_uri TEXT)"
 
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 4) {
+// Columns every Shop query selects, in the order readShop expects (like a shared SELECT list).
+private const val SHOP_COLS = "s.id,s.name,s.category,s.done,s.completed_at,s.buttons,s.timings,s.due_hours"
+
+private fun readShop(c: android.database.Cursor, from: Int = 0) = Shop(
+    c.getLong(from), c.getString(from + 1), Category.of(c.getString(from + 2)), c.getInt(from + 3) == 1,
+    if (c.isNull(from + 4)) null else c.getLong(from + 4),
+    c.getString(from + 5), c.getString(from + 6), if (c.isNull(from + 7)) null else c.getInt(from + 7)
+)
+
+private const val CREATE_ITEMS =
+    "CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INTEGER NOT NULL, kind TEXT NOT NULL, " +
+        "section TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, answer TEXT)"
+
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE shops(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'Restaurant', done INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE TABLE shops(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'Restaurant', done INTEGER NOT NULL DEFAULT 0, completed_at INTEGER, buttons TEXT, timings TEXT, due_hours INTEGER)")
         db.execSQL("CREATE TABLE notes(id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INTEGER NOT NULL, ts INTEGER NOT NULL, text TEXT NOT NULL)")
         db.execSQL(CREATE_PHOTOS)
+        db.execSQL(CREATE_ITEMS)
     }
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
         // v1 -> v2: shops get a category; existing shops become Restaurant.
         if (o < 2) db.execSQL("ALTER TABLE shops ADD COLUMN category TEXT NOT NULL DEFAULT 'Restaurant'")
         // v2 -> v3: shops can be marked complete.
         if (o < 3) db.execSQL("ALTER TABLE shops ADD COLUMN done INTEGER NOT NULL DEFAULT 0")
-        // v3 -> v4: Snap photos.
+        // v3 -> v4: Shop Photo pictures.
         if (o < 4) db.execSQL(CREATE_PHOTOS)
+        // v4 -> v5: when a shop was first completed, for deleting it 90 days later. Shops already
+        // complete get today's date, so nothing is deleted the moment this version is installed.
+        if (o < 5) {
+            db.execSQL("ALTER TABLE shops ADD COLUMN completed_at INTEGER")
+            db.execSQL("UPDATE shops SET completed_at=? WHERE done=1", arrayOf(System.currentTimeMillis()))
+        }
+        // v5 -> v6: guidelines. A checklist table, and each shop's own buttons, timings and report due time.
+        if (o < 6) {
+            db.execSQL("ALTER TABLE shops ADD COLUMN buttons TEXT")
+            db.execSQL("ALTER TABLE shops ADD COLUMN timings TEXT")
+            db.execSQL("ALTER TABLE shops ADD COLUMN due_hours INTEGER")
+            db.execSQL(CREATE_ITEMS)
+        }
+        // v6 -> v7: Yes / No / N/A answers on form questions. (A v5-or-older database got the column
+        // just above, because CREATE_ITEMS already includes it; adding it twice would fail.)
+        if (o == 6) db.execSQL("ALTER TABLE items ADD COLUMN answer TEXT")
     }
 
     fun addShop(name: String, category: Category): Long =
@@ -53,15 +98,15 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 4) {
 
     fun shops(): List<Shop> {
         val out = mutableListOf<Shop>()
-        readableDatabase.rawQuery("SELECT id,name,category,done FROM shops ORDER BY id DESC", null).use {
-            while (it.moveToNext()) out += Shop(it.getLong(0), it.getString(1), Category.of(it.getString(2)), it.getInt(3) == 1)
+        readableDatabase.rawQuery("SELECT $SHOP_COLS FROM shops s ORDER BY s.id DESC", null).use {
+            while (it.moveToNext()) out += readShop(it)
         }
         return out
     }
 
     fun shop(id: Long): Shop? =
-        readableDatabase.rawQuery("SELECT id,name,category,done FROM shops WHERE id=?", arrayOf(id.toString())).use {
-            if (it.moveToFirst()) Shop(it.getLong(0), it.getString(1), Category.of(it.getString(2)), it.getInt(3) == 1) else null
+        readableDatabase.rawQuery("SELECT $SHOP_COLS FROM shops s WHERE s.id=?", arrayOf(id.toString())).use {
+            if (it.moveToFirst()) readShop(it) else null
         }
 
     fun shopName(id: Long): String? =
@@ -77,16 +122,32 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 4) {
         writableDatabase.update("shops", ContentValues().apply { put("category", category.name) }, "id=?", arrayOf(id.toString()))
     }
 
+    /**
+     * Completing stamps completed_at only if it is still empty (COALESCE keeps an earlier time), and reopening
+     * leaves it alone, so switching a shop back and forth never restarts its 90 days.
+     */
     fun setDone(id: Long, done: Boolean) {
-        writableDatabase.update("shops", ContentValues().apply { put("done", if (done) 1 else 0) }, "id=?", arrayOf(id.toString()))
+        if (done) writableDatabase.execSQL(
+            "UPDATE shops SET done=1, completed_at=COALESCE(completed_at, ?) WHERE id=?",
+            arrayOf(System.currentTimeMillis(), id)
+        ) else writableDatabase.execSQL("UPDATE shops SET done=0 WHERE id=?", arrayOf(id))
+    }
+
+    /** Shops first completed before the cutoff time, whether or not they were reopened since. */
+    fun completedBefore(cutoff: Long): List<Long> {
+        val out = mutableListOf<Long>()
+        readableDatabase.rawQuery(
+            "SELECT id FROM shops WHERE completed_at IS NOT NULL AND completed_at < ?", arrayOf(cutoff.toString())
+        ).use { while (it.moveToNext()) out += it.getLong(0) }
+        return out
     }
 
     fun searchShops(q: String): List<Shop> {
         val out = mutableListOf<Shop>()
         readableDatabase.rawQuery(
-            "SELECT id,name,category,done FROM shops WHERE name LIKE ? ESCAPE '\\' ORDER BY id DESC", arrayOf(like(q))
+            "SELECT $SHOP_COLS FROM shops s WHERE s.name LIKE ? ESCAPE '\\' ORDER BY s.id DESC", arrayOf(like(q))
         ).use {
-            while (it.moveToNext()) out += Shop(it.getLong(0), it.getString(1), Category.of(it.getString(2)), it.getInt(3) == 1)
+            while (it.moveToNext()) out += readShop(it)
         }
         return out
     }
@@ -94,24 +155,25 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 4) {
     fun searchNotes(q: String): List<Hit> {
         val out = mutableListOf<Hit>()
         readableDatabase.rawQuery(
-            "SELECT n.id,n.shop_id,n.ts,n.text,s.name,s.category,s.done FROM notes n JOIN shops s ON s.id=n.shop_id " +
+            "SELECT n.id,n.shop_id,n.ts,n.text,$SHOP_COLS FROM notes n JOIN shops s ON s.id=n.shop_id " +
                 "WHERE n.text LIKE ? ESCAPE '\\' ORDER BY n.ts DESC", arrayOf(like(q))
         ).use {
             while (it.moveToNext()) {
                 val note = Note(it.getLong(0), it.getLong(1), it.getLong(2), it.getString(3))
-                out += Hit(note, Shop(note.shopId, it.getString(4), Category.of(it.getString(5)), it.getInt(6) == 1))
+                out += Hit(note, readShop(it, 4))
             }
         }
         return out
     }
 
     fun deleteShop(id: Long) {
+        writableDatabase.delete("items", "shop_id=?", arrayOf(id.toString()))
         writableDatabase.delete("notes", "shop_id=?", arrayOf(id.toString()))
         writableDatabase.delete("photos", "shop_id=?", arrayOf(id.toString()))
         writableDatabase.delete("shops", "id=?", arrayOf(id.toString()))
     }
 
-    /** Records a Mark photo. lat/lng/address are null when there was no location fix. */
+    /** Records a Shop Photo picture. lat/lng/address are null when there was no location fix. */
     fun addPhoto(shopId: Long, ts: Long, lat: Double?, lng: Double?, address: String?, path: String, galleryUri: String?) {
         writableDatabase.insert("photos", null, ContentValues().apply {
             put("shop_id", shopId); put("ts", ts)
@@ -120,7 +182,76 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 4) {
         })
     }
 
-    /** Drops a Mark photo's record, matched by the path of the app's copy. */
+    /** Saves the shop's own buttons, timings and due time (null = use the category's / none). */
+    fun setSetup(id: Long, buttons: String?, timings: String?, dueHours: Int?) {
+        writableDatabase.update("shops", ContentValues().apply {
+            put("buttons", buttons); put("timings", timings); put("due_hours", dueHours)
+        }, "id=?", arrayOf(id.toString()))
+    }
+
+    fun items(shopId: Long): List<ShopItem> {
+        val out = mutableListOf<ShopItem>()
+        readableDatabase.rawQuery(
+            "SELECT id,shop_id,kind,section,text,done,answer FROM items WHERE shop_id=? ORDER BY id", arrayOf(shopId.toString())
+        ).use {
+            while (it.moveToNext()) out += ShopItem(it.getLong(0), it.getLong(1), it.getString(2), it.getString(3), it.getString(4),
+                it.getInt(5) == 1, it.getString(6))
+        }
+        return out
+    }
+
+    fun setItemDone(id: Long, done: Boolean) {
+        writableDatabase.update("items", ContentValues().apply { put("done", if (done) 1 else 0) }, "id=?", arrayOf(id.toString()))
+    }
+
+    /** answer: "Yes", "No", "N/A", or null to clear it. */
+    fun setItemAnswer(id: Long, answer: String?) {
+        writableDatabase.update("items", ContentValues().apply { put("answer", answer) }, "id=?", arrayOf(id.toString()))
+    }
+
+    /**
+     * Swaps the shop's guideline items for new ones, all or nothing (like DELETE + INSERT in one transaction).
+     * Ticks and answers carry over to any line that is still there word for word ("Paste again" keeps your work),
+     * like a LEFT JOIN of the new lines to the old ones on (kind, text).
+     */
+    fun replaceItems(shopId: Long, items: List<ShopItem>) {
+        val old = items(shopId).associateBy { it.kind to it.text }
+        val w = writableDatabase
+        w.beginTransaction()
+        try {
+            w.delete("items", "shop_id=?", arrayOf(shopId.toString()))
+            items.forEach { new ->
+                val was = old[new.kind to new.text]
+                insertItem(w, shopId, if (was == null) new else new.copy(done = new.done || was.done, answer = new.answer ?: was.answer))
+            }
+            w.setTransactionSuccessful()
+        } finally {
+            w.endTransaction()
+        }
+    }
+
+    private fun insertItem(w: SQLiteDatabase, shopId: Long, i: ShopItem) {
+        w.insertOrThrow("items", null, ContentValues().apply {
+            put("shop_id", shopId); put("kind", i.kind); put("section", i.section); put("text", i.text)
+            put("done", if (i.done) 1 else 0); put("answer", i.answer)
+        })
+    }
+
+    /** Gallery copies of the shop's Shop Photo pictures (content:// URIs as text). */
+    fun galleryUris(shopId: Long): List<String> {
+        val out = mutableListOf<String>()
+        readableDatabase.rawQuery(
+            "SELECT gallery_uri FROM photos WHERE shop_id=? AND gallery_uri IS NOT NULL", arrayOf(shopId.toString())
+        ).use { while (it.moveToNext()) out += it.getString(0) }
+        return out
+    }
+
+    /** The Gallery copy of one Shop Photo picture, found by the path of the app's copy; null for any other photo. */
+    fun galleryUri(path: String): String? =
+        readableDatabase.rawQuery("SELECT gallery_uri FROM photos WHERE path=?", arrayOf(path))
+            .use { if (it.moveToFirst()) it.getString(0) else null }
+
+    /** Drops a Shop Photo picture's record, matched by the path of the app's copy. */
     fun deletePhoto(path: String) {
         writableDatabase.delete("photos", "path=?", arrayOf(path))
     }
@@ -142,17 +273,21 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 4) {
         return out
     }
 
-    /** Deletes everything and inserts the given shops (keeping their ids) and notes, all or nothing. */
-    fun replaceAll(shops: List<Pair<Shop, List<Note>>>) {
+    /** Deletes everything and inserts the given shops (keeping their ids), notes and guideline items, all or nothing. */
+    fun replaceAll(shops: List<Pair<Shop, List<Note>>>, items: Map<Long, List<ShopItem>> = emptyMap()) {
         val w = writableDatabase
         w.beginTransaction()
         try {
+            w.delete("items", null, null)
             w.delete("notes", null, null)
             w.delete("shops", null, null)
             for ((s, notes) in shops) {
                 w.insertOrThrow("shops", null, ContentValues().apply {
                     put("id", s.id); put("name", s.name); put("category", s.category.name); put("done", if (s.done) 1 else 0)
+                    put("completed_at", s.completedAt)
+                    put("buttons", s.buttons); put("timings", s.timings); put("due_hours", s.dueHours)
                 })
+                items[s.id].orEmpty().forEach { insertItem(w, s.id, it) }
                 notes.forEach { n ->
                     w.insertOrThrow("notes", null, ContentValues().apply {
                         put("shop_id", s.id); put("ts", n.ts); put("text", n.text)
@@ -179,8 +314,8 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 4) {
 
 val DEFAULT_PRESETS: Map<Category, List<String>> = mapOf(
     Category.Restaurant to listOf(
-        "Entered", "Greeted", "Sat down", "Server", "Ordered Food", "Ordered Drink", "Food Arrived",
-        "Drinks Arrived", "Checked on", "Requested check", "Check received", "Left"
+        "Entered", "Greeted", "Sat down", "Server", "Ordered Drink", "Drinks Arrived", "Ordered Food",
+        "Food Arrived", "Checked on", "Requested check", "Check received", "Left"
     ),
     Category.Bar to listOf(
         "Entered", "Greeted", "Sat at bar", "Bartender", "ID checked", "Ordered Drink", "Drink Served",
@@ -196,6 +331,13 @@ val DEFAULT_PRESETS: Map<Category, List<String>> = mapOf(
         "Fitting room", "Upsell offered", "In checkout line", "Paid", "Receipt received", "Left"
     ),
 )
+
+/** This shop's quick buttons if its guidelines set some, else its category's (like COALESCE(shop, category)). */
+fun buttonsFor(c: Context, s: Shop): List<String> =
+    s.buttons?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.takeIf { it.isNotEmpty() } ?: Prefs.presets(c, s.category)
+
+/** This shop's timing rules if its guidelines set some, else its category's. */
+fun rulesFor(c: Context, s: Shop): String = s.timings?.takeIf { it.isNotBlank() } ?: Prefs.timingRules(c, s.category)
 
 object Prefs {
     private fun p(c: Context) = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)

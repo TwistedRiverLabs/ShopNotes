@@ -12,8 +12,8 @@ android {
         applicationId = "com.mysteryshopnotes.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 4
-        versionName = "2.2"
+        versionCode = 5
+        versionName = "2.3"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -23,6 +23,14 @@ android {
     // IDE sync (e.g. VS Code's Gradle extension) sets up Compose Preview tasks for every build type,
     // which fail unless unit tests are on and include Android resources (see androidComponents below).
     testOptions { unitTests { isIncludeAndroidResources = true } }
+    buildTypes {
+        release {
+            isMinifyEnabled = true      // R8: strip unused code
+            isShrinkResources = true    // then strip unused resources
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("debug") // test only, until the upload key exists
+        }
+    }
 }
 
 androidComponents {
@@ -43,7 +51,7 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.glance:glance-appwidget:1.2.0")
 
-    // CameraX: takes the Snap photo with no viewfinder on screen.
+    // CameraX: takes the Shop Photo picture.
     val camerax = "1.6.1"
     implementation("androidx.camera:camera-camera2:$camerax")   // the camera engine
     implementation("androidx.camera:camera-lifecycle:$camerax") // opens/closes the camera with the activity

@@ -59,7 +59,7 @@ jobs:
           echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
 
       - name: Build the APK
-        run: ./gradlew assembleDebug --no-daemon --console=plain
+        run: ./gradlew assembleRelease --no-daemon --console=plain # R8-shrunk; signed with the debug key above
 
       # One APK per branch; each build replaces that branch's last one.
       - name: Post it on the shopnotes-test release
@@ -68,7 +68,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           BRANCH: ${{ github.ref_name }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk "shopnotes-$BRANCH.apk"
+          cp app/build/outputs/apk/release/app-release.apk "shopnotes-$BRANCH.apk"
           gh release view shopnotes-test >/dev/null 2>&1 || \
             gh release create shopnotes-test --target "$BRANCH" --prerelease \
               --title "ShopNotes test builds" \

@@ -24,13 +24,17 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /*
- * An export is a .zip holding shopnotes.json (every shop with its notes, plus the quick buttons, timing rules
+ * An export is a password-encrypted file (see BackupCrypto) wrapping a .zip that holds shopnotes.json (every shop with its notes, plus the quick buttons, timing rules
  * and widget label) and the app's saved photos under photos/<shop id>/, with each shop's removed.txt list of
  * deleted photos. Photos still only in the camera folder
- * are not included. Restore also accepts a plain .json from before photos were saved in the app.
+ * are not included. Restore also accepts older unencrypted .zip exports, and a plain .json from before photos
+ * were saved in the app.
  */
 object Backup {
-    private const val FORMAT = 1
+    // 2: shops carry "completed", the time they were first completed.
+    // 3: shops carry their guidelines: "buttons", "timings", "dueHours" and "items" (details, checklist, questions).
+    // 4: form question items carry "answer" (Yes / No / N/A).
+    private const val FORMAT = 4
     private const val DATA = "shopnotes.json"
     private val PHOTO_ENTRY = Regex("""^photos/(\d+)/([A-Za-z0-9_.\-]+\.jpg)$""")
     // Each shop's list of photos deleted from it (see PhotoStore.remove), so they stay hidden after a restore.
@@ -38,9 +42,12 @@ object Backup {
     // Exports can take a few seconds with many photos, and should finish even if the app locks meanwhile.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** The header and key of an encrypted backup, so the password is only turned into a key once. */
+    class Secret(val header: BackupCrypto.Header, val key: javax.crypto.SecretKey)
+
     class Contents(
         val json: JSONObject, val created: Long, val shops: Int, val notes: Int,
-        val photos: Int, val uri: Uri, val zip: Boolean
+        val photos: Int, val uri: Uri, val zip: Boolean, val secret: Secret?
     )
 
     private fun keepPref(key: String) =
@@ -51,8 +58,19 @@ object Backup {
         db.shops().forEach { s ->
             val notes = JSONArray()
             db.notes(s.id).forEach { n -> notes.put(JSONObject().put("ts", n.ts).put("text", n.text)) }
-            shops.put(JSONObject().put("id", s.id).put("name", s.name).put("category", s.category.name)
-                .put("done", s.done).put("notes", notes))
+            val o = JSONObject().put("id", s.id).put("name", s.name).put("category", s.category.name)
+                .put("done", s.done).put("notes", notes)
+            s.completedAt?.let { o.put("completed", it) }
+            s.buttons?.let { o.put("buttons", it) }
+            s.timings?.let { o.put("timings", it) }
+            s.dueHours?.let { o.put("dueHours", it) }
+            val items = JSONArray()
+            db.items(s.id).forEach { i ->
+                items.put(JSONObject().put("kind", i.kind).put("section", i.section).put("text", i.text).put("done", i.done)
+                    .apply { if (i.answer != null) put("answer", i.answer) })
+            }
+            if (items.length() > 0) o.put("items", items)
+            shops.put(o)
         }
         val prefs = JSONObject()
         Prefs.all(c).forEach { (k, v) -> if (keepPref(k) && v is String) prefs.put(k, v) }
@@ -61,9 +79,10 @@ object Backup {
     }
 
     /** Writes the zip and returns how many photos went into it. */
-    private fun writeZip(c: Context, db: Db, out: OutputStream): Int {
+    private fun writeZip(c: Context, db: Db, out: OutputStream, password: CharArray): Int {
         var photos = 0
-        ZipOutputStream(out.buffered()).use { z ->
+        // Layers, inside out: zip -> encrypt -> buffer -> file. Closing the zip closes them all.
+        ZipOutputStream(BackupCrypto.encrypting(out.buffered(), password)).use { z ->
             z.setLevel(1) // photos are already compressed; a light level keeps exporting quick
             z.putNextEntry(ZipEntry(DATA))
             z.write(build(c, db).toByteArray(Charsets.UTF_8))
@@ -85,19 +104,22 @@ object Backup {
     }
 
     fun fileName(): String =
-        "shopnotes-backup-" + SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date()) + ".zip"
+        "shopnotes-backup-" + SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date()) + ".snbak"
+
+    const val MIME = "application/octet-stream"
 
     private fun toast(c: Context, msg: String) = Toast.makeText(c, msg, Toast.LENGTH_LONG).show()
 
     /** Writes the export to a location the user chose in the system "Save to" screen. */
-    fun save(c: Context, uri: Uri) {
+    fun save(c: Context, uri: Uri, password: CharArray) {
         val app = c.applicationContext
         toast(app, "Exporting…")
         scope.launch {
             val r = runCatching {
                 val out = app.contentResolver.openOutputStream(uri, "wt") ?: error("Could not write to that location")
-                writeZip(app, Db(app), out)
+                writeZip(app, Db(app), out, password)
             }
+            password.fill('\u0000')
             withContext(Dispatchers.Main) {
                 r.onSuccess { toast(app, "Exported, with $it photos") }
                     .onFailure { toast(app, "Export failed: ${it.message}") }
@@ -106,19 +128,20 @@ object Backup {
     }
 
     /** Writes the export to a temporary file and opens the share sheet, to send it to any app or drive. */
-    fun share(c: Context) {
+    fun share(c: Context, password: CharArray) {
         val app = c.applicationContext
         toast(app, "Preparing export…")
         scope.launch {
             val r = runCatching {
                 val dir = File(app.cacheDir, "backups").apply { mkdirs() }
                 dir.listFiles()?.forEach { it.delete() } // only the newest export is kept on the phone
-                File(dir, fileName()).also { f -> f.outputStream().use { writeZip(app, Db(app), it) } }
+                File(dir, fileName()).also { f -> f.outputStream().use { writeZip(app, Db(app), it, password) } }
             }
+            password.fill('\u0000')
             withContext(Dispatchers.Main) {
                 r.onFailure { toast(app, "Export failed: ${it.message}") }.onSuccess { file ->
                     val uri = FileProvider.getUriForFile(app, "${app.packageName}.files", file)
-                    val send = Intent(Intent.ACTION_SEND).setType("application/zip")
+                    val send = Intent(Intent.ACTION_SEND).setType(MIME)
                         .putExtra(Intent.EXTRA_STREAM, uri)
                         .putExtra(Intent.EXTRA_SUBJECT, file.name)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -133,7 +156,22 @@ object Backup {
     private fun open(c: Context, uri: Uri): InputStream =
         c.contentResolver.openInputStream(uri) ?: error("Could not open the file")
 
-    private fun isZip(c: Context, uri: Uri): Boolean = open(c, uri).use {
+    /** The backup's contents, decrypted if it is encrypted. */
+    private fun plain(c: Context, uri: Uri, secret: Secret?): InputStream {
+        val input = open(c, uri)
+        if (secret == null) return input
+        return try {
+            BackupCrypto.readHeader(input)
+            BackupCrypto.decrypting(input, secret.header, secret.key)
+        } catch (t: Throwable) { input.close(); throw t }
+    }
+
+    private fun encrypted(c: Context, uri: Uri): Boolean = open(c, uri).use {
+        val b = ByteArray(6)
+        it.read(b) == 6 && BackupCrypto.isEncrypted(b)
+    }
+
+    private fun isZip(c: Context, uri: Uri, secret: Secret?): Boolean = plain(c, uri, secret).use {
         val b = ByteArray(2)
         it.read(b) == 2 && b[0] == 0x50.toByte() && b[1] == 0x4B.toByte() // zip files start with "PK"
     }
@@ -145,13 +183,22 @@ object Backup {
         return json
     }
 
-    /** Reads and checks an export (.zip, or an older .json). Throws with a readable message if it is not one. */
-    fun read(c: Context, uri: Uri): Contents {
-        val zip = isZip(c, uri)
+    /**
+     * Reads and checks an export (encrypted, or an older .zip or .json). Throws with a readable message if it is
+     * not one, BackupCrypto.NeedsPassword if it is encrypted and no password was given, and
+     * BackupCrypto.WrongPassword if the password doesn't open it.
+     */
+    fun read(c: Context, uri: Uri, password: CharArray?): Contents {
+        val secret = if (encrypted(c, uri)) {
+            if (password == null) throw BackupCrypto.NeedsPassword()
+            val h = open(c, uri).use { BackupCrypto.readHeader(it) }
+            Secret(h, BackupCrypto.key(password, h))
+        } else null
+        val zip = isZip(c, uri, secret)
         var text: String? = null
         var photos = 0
         if (zip) {
-            ZipInputStream(open(c, uri).buffered()).use { z ->
+            ZipInputStream(plain(c, uri, secret).buffered()).use { z ->
                 while (true) {
                     val e = z.nextEntry ?: break
                     if (e.name == DATA) text = z.readBytes().toString(Charsets.UTF_8)
@@ -164,7 +211,7 @@ object Backup {
         val json = parse(text)
         val shops = json.getJSONArray("shops")
         val notes = (0 until shops.length()).sumOf { shops.getJSONObject(it).optJSONArray("notes")?.length() ?: 0 }
-        return Contents(json, json.optLong("created"), shops.length(), notes, photos, uri, zip)
+        return Contents(json, json.optLong("created"), shops.length(), notes, photos, uri, zip, secret)
     }
 
     /**
@@ -173,10 +220,23 @@ object Backup {
      */
     fun restore(c: Context, db: Db, b: Contents) {
         val arr = b.json.getJSONArray("shops")
+        val now = System.currentTimeMillis()
+        val itemsByShop = mutableMapOf<Long, List<ShopItem>>()
         val shops = (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             val notes = o.optJSONArray("notes") ?: JSONArray()
-            Shop(o.getLong("id"), o.getString("name"), Category.of(o.optString("category")), o.optBoolean("done")) to
+            val done = o.optBoolean("done")
+            // Backups from before format 2 have no completion time: a completed shop's 90 days start now.
+            val completed = if (o.has("completed")) o.getLong("completed") else if (done) now else null
+            val items = o.optJSONArray("items") ?: JSONArray()
+            itemsByShop[o.getLong("id")] = (0 until items.length()).map { j ->
+                val it = items.getJSONObject(j)
+                ShopItem(0, 0, it.getString("kind"), it.optString("section"), it.getString("text"), it.optBoolean("done"),
+                    it.optString("answer").ifEmpty { null })
+            }
+            Shop(o.getLong("id"), o.getString("name"), Category.of(o.optString("category")), done, completed,
+                o.optString("buttons").ifEmpty { null }, o.optString("timings").ifEmpty { null },
+                if (o.has("dueHours")) o.getInt("dueHours") else null) to
                 (0 until notes.length()).map { j ->
                     val n = notes.getJSONObject(j)
                     Note(0, 0, n.getLong("ts"), n.getString("text"))
@@ -186,7 +246,7 @@ object Backup {
         val staging = File(c.filesDir, "photos_restore").apply { deleteRecursively() }
         try {
             if (b.zip) {
-                ZipInputStream(open(c, b.uri).buffered()).use { z ->
+                ZipInputStream(plain(c, b.uri, b.secret).buffered()).use { z ->
                     while (true) {
                         val e = z.nextEntry ?: break
                         // Only names like photos/12/TimePhoto_x.jpg or photos/12/removed.txt are unpacked,
@@ -197,7 +257,7 @@ object Backup {
                     }
                 }
             }
-            db.replaceAll(shops)
+            db.replaceAll(shops, itemsByShop)
         } catch (t: Throwable) {
             staging.deleteRecursively()
             throw t

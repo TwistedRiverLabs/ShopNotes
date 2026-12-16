@@ -8,6 +8,9 @@ package com.example.shopnotes
  *   |   separates alternatives    "Drink* arrived | Drink* served"
  * Start a pattern with * to match anywhere in the note: "*drink*arrived".
  *
+ * Optional target at the end:  <= 5m  (must be under) or  >= 20m  (must be at least), in s or m.
+ *   "Drinks: Order* drink -> Drink* arrived <= 5m"
+ *
  * The time is measured from a note matching the start to the next note matching the end.
  * If the start happens again later (a second round of drinks), each round is timed separately.
  */
@@ -42,12 +45,24 @@ val DEFAULT_TIMINGS: Map<Category, String> = mapOf(
     """.trimIndent(),
 )
 
-class TimingRule(val label: String, val start: Regex, val end: Regex)
+/** A goal from the guidelines: op is "<=" (within) or ">=" (at least). */
+data class Target(val op: String, val seconds: Long) {
+    fun met(ms: Long) = if (op == "<=") ms <= seconds * 1000 else ms >= seconds * 1000
+    /** "5m" or "60s". */
+    val short get() = if (seconds % 60 == 0L) "${seconds / 60}m" else "${seconds}s"
+    override fun toString() = (if (op == "<=") "target " else "at least ") + short
+}
+
+class TimingRule(val label: String, val start: Regex, val end: Regex, val target: Target? = null)
 
 /** One measured interval. end is null when the start was found but no matching end followed. */
-data class Timing(val label: String, val start: Note?, val end: Note?) {
+data class Timing(val label: String, val start: Note?, val end: Note?, val target: Target? = null) {
     val millis: Long? get() = if (start != null && end != null) end.ts - start.ts else null
+    /** null when there's no target or nothing measured yet. */
+    val met: Boolean? get() = target?.let { t -> millis?.let { t.met(it) } }
 }
+
+private val TARGET = Regex("\\s+(<=|>=)\\s*(\\d+)\\s*(s|m)\\s*$", RegexOption.IGNORE_CASE)
 
 private fun pattern(p: String): Regex {
     val alts = p.split('|').map { it.trim() }.filter { it.isNotEmpty() }
@@ -63,9 +78,14 @@ fun parseRules(text: String): List<TimingRule> = text.lines().mapNotNull { line 
     if (colon < 0 || arrow < colon) return@mapNotNull null
     val label = line.substring(0, colon).trim()
     val start = line.substring(colon + 1, arrow).trim()
-    val end = line.substring(arrow + 2).trim()
+    var end = line.substring(arrow + 2).trim()
+    // "… <= 5m" at the end is the target, not part of the end pattern.
+    val target = TARGET.find(" $end")?.let { m ->
+        end = end.substring(0, end.length - (m.value.length - 1)).trim()
+        Target(m.groupValues[1], m.groupValues[2].toLong() * if (m.groupValues[3].equals("m", true)) 60 else 1)
+    }
     if (label.isEmpty() || start.isEmpty() || end.isEmpty()) null
-    else TimingRule(label, pattern(start), pattern(end))
+    else TimingRule(label, pattern(start), pattern(end), target)
 }
 
 fun computeTimings(notes: List<Note>, rules: List<TimingRule>): List<Timing> {
@@ -76,13 +96,13 @@ fun computeTimings(notes: List<Note>, rules: List<TimingRule>): List<Timing> {
         for (n in sorted) {
             val t = n.text.trim()
             if (pending != null && r.end.containsMatchIn(t)) {
-                out += Timing(r.label, pending, n); pending = null
+                out += Timing(r.label, pending, n, r.target); pending = null
             } else if (pending == null && r.start.containsMatchIn(t)) {
                 pending = n
             }
         }
-        if (pending != null) out += Timing(r.label, pending, null)
-        if (out.isEmpty()) out += Timing(r.label, null, null)
+        if (pending != null) out += Timing(r.label, pending, null, r.target)
+        if (out.isEmpty()) out += Timing(r.label, null, null, r.target)
         // Number repeated rounds: "Drinks (1)", "Drinks (2)".
         if (out.size > 1) out.mapIndexed { i, t -> t.copy(label = "${r.label} (${i + 1})") } else out
     }
@@ -139,6 +159,16 @@ fun describe(t: Timing): String = when {
     t.start == null -> "not recorded"
     t.end == null -> "no end (started ${fmt(t.start.ts)})"
     else -> "${duration(t.millis!!)}  (${fmt(t.start.ts)} → ${fmt(t.end.ts)})"
+} + targetMark(t)
+
+/** "  ✓ target 5m" / "  ✗ at least 20m", or nothing when the timing has no target. */
+fun targetMark(t: Timing): String {
+    val target = t.target ?: return ""
+    return when (t.met) {
+        true -> "  ✓ $target"
+        false -> "  ✗ $target"
+        null -> "  ($target)"
+    }
 }
 
 fun timingsText(timings: List<Timing>): String =
