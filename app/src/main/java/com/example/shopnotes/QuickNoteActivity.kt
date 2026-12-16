@@ -38,6 +38,9 @@ class QuickNoteActivity : ComponentActivity() {
         // The shop's own buttons from its guidelines, else its category's.
         val presets = activeShop?.let { buttonsFor(this, it) } ?: Prefs.presets(this, Category.Restaurant)
         val notes = activeShop?.let { db.notes(it.id) }.orEmpty()
+        // Hide buttons this shop has already used, except ones a visit can have more than once.
+        // Like: WHERE repeatable OR NOT EXISTS (SELECT 1 FROM notes WHERE text starts with the button).
+        val buttons = presets.filter { p -> isRepeatable(p) || notes.none { usedBy(it.text, p) } }
         // Waits that have started but not finished, e.g. drinks ordered but not yet arrived.
         val open = activeShop?.let { s ->
             computeTimings(notes, parseRules(rulesFor(this, s))).filter { it.start != null && it.end == null }
@@ -132,10 +135,10 @@ class QuickNoteActivity : ComponentActivity() {
                                     FilterChip(selected = ago == ms, onClick = { ago = ms }, label = { Text(label) })
                                 }
                             }
-                            if (presets.isNotEmpty()) {
+                            if (buttons.isNotEmpty()) {
                                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    presets.forEach { p ->
+                                    buttons.forEach { p ->
                                         // One tap saves the button text; anything typed is added after it.
                                         SuggestionChip(
                                             onClick = {
@@ -226,6 +229,25 @@ private fun Checklist(db: Db, items: List<ShopItem>) {
 
 /** Quick buttons with these names ask for a name, descriptors and extra notes before saving. */
 val STAFF_ROLES = setOf("server", "bartender")
+
+/**
+ * Quick buttons that stay in the pop-up after they're used, because a visit can have more than one
+ * (another round of drinks, a second server). Every other button, including custom and imported
+ * ones, disappears once the shop has a note from it.
+ */
+private val REPEATABLE_BUTTONS = STAFF_ROLES + setOf(
+    "ordered drink", "drinks arrived", "drink arrived", "drink served",
+    "ordered food", "food arrived", "checked on"
+)
+
+private fun isRepeatable(button: String) = button.trim().lowercase() in REPEATABLE_BUTTONS
+
+/** True if this note came from this button: exactly its text, or its text then ":" and more. */
+private fun usedBy(note: String, button: String): Boolean {
+    val n = note.trim()
+    val b = button.trim()
+    return n.equals(b, ignoreCase = true) || n.startsWith("$b:", ignoreCase = true)
+}
 
 private val NAME_SOURCES = listOf("name tag", "introduced", "on check", "overheard")
 
