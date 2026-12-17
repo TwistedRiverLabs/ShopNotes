@@ -28,6 +28,9 @@ import kotlinx.coroutines.delay
 // Choices for logging something that happened a little earlier.
 private val AGO = listOf("Now" to 0L, "1m ago" to 60_000L, "2m ago" to 120_000L, "5m ago" to 300_000L)
 
+// How long after saving the pop-up offers Undo.
+private const val UNDO_MS = 60_000L
+
 class QuickNoteActivity : ComponentActivity() {
     @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,14 +41,17 @@ class QuickNoteActivity : ComponentActivity() {
         // The shop's own buttons from its guidelines, else its category's.
         val presets = activeShop?.let { buttonsFor(this, it) } ?: Prefs.presets(this, Category.Restaurant)
         val notes = activeShop?.let { db.notes(it.id) }.orEmpty()
-        // Hide buttons this shop has already used, except ones a visit can have more than once.
-        // Like: WHERE repeatable OR NOT EXISTS (SELECT 1 FROM notes WHERE text starts with the button).
-        val buttons = presets.filter { p -> isRepeatable(p) || notes.none { usedBy(it.text, p) } }
+        val rules = activeShop?.let { parseRules(rulesFor(this, it)) }.orEmpty()
+        // Used one-time buttons are hidden, arrival buttons show only while something is on order,
+        // and the next step comes first (see QuickButtons.kt).
+        val (buttons, next) = visibleButtons(presets, notes, rules)
         // Waits that have started but not finished, e.g. drinks ordered but not yet arrived.
-        val open = activeShop?.let { s ->
-            computeTimings(notes, parseRules(rulesFor(this, s))).filter { it.start != null && it.end == null }
-        }.orEmpty()
+        val open = computeTimings(notes, rules).filter { it.start != null && it.end == null }
         val last = notes.maxByOrNull { it.ts }
+        // The note saved from this pop-up in the last minute, if it's still there, so it can be undone.
+        val undo = Prefs.lastSaved(this)?.takeIf { (id, at) ->
+            System.currentTimeMillis() - at < UNDO_MS && notes.any { it.id == id }
+        }?.let { (id, _) -> notes.first { it.id == id } }
         // The shop's checklist from its guidelines, ticked right from the pop-up.
         val checklist = activeShop?.let { s -> db.items(s.id).filter { it.kind == "check" } }.orEmpty()
         // Food Arrived offers the shop's required items (from its guidelines) when it has any.
@@ -72,9 +78,24 @@ class QuickNoteActivity : ComponentActivity() {
                     if (activeShop == null || db.shopName(activeShop.id) == null) {
                         Toast.makeText(this, "No active shop", Toast.LENGTH_SHORT).show()
                     } else {
-                        db.addNote(activeShop.id, t, ts)
+                        val id = db.addNote(activeShop.id, t, ts)
+                        // Tick checklist lines this note completes ("Ordered Dessert" -> "Must order a dessert").
+                        val ticked = checklistTicks(t, presets, checklist)
+                        ticked.forEach { db.setItemDone(it.id, true) }
+                        if (ticked.isNotEmpty()) Toast.makeText(this,
+                            "Ticked: " + ticked.joinToString("; ") { it.text }, Toast.LENGTH_SHORT).show()
+                        Prefs.setLastSaved(this, id, ticked.map { it.id })
                     }
                     finish()
+                }
+
+                // Deletes the note just saved, unticks what it ticked, and reopens the pop-up so its button is back.
+                fun undoLast(n: Note) {
+                    db.deleteNote(n.id)
+                    Prefs.lastTicked(this@QuickNoteActivity).forEach { db.setItemDone(it, false) }
+                    Prefs.clearLastSaved(this@QuickNoteActivity)
+                    Toast.makeText(this@QuickNoteActivity, "Removed: ${n.text}", Toast.LENGTH_SHORT).show()
+                    recreate()
                 }
 
                 Box(
@@ -98,7 +119,14 @@ class QuickNoteActivity : ComponentActivity() {
                         ) else Column(Modifier.padding(12.dp)) {
                             Text(activeShop?.name ?: "No active shop", style = MaterialTheme.typography.titleSmall,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (last != null) {
+                            if (undo != null) {
+                                // Just saved: offer Undo instead of the plain "Last:" line.
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Saved: ${undo.text}", Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    TextButton(onClick = { undoLast(undo) }) { Text("Undo") }
+                                }
+                            } else if (last != null) {
                                 Text("Last: ${last.text} · ${duration(now - last.ts)} ago",
                                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -150,7 +178,12 @@ class QuickNoteActivity : ComponentActivity() {
                                                     foodTs = System.currentTimeMillis() - ago; foodLabel = p.trim()
                                                 } else save(if (text.isBlank()) p else "$p: ${text.trim()}")
                                             },
-                                            label = { Text(p) }
+                                            label = { Text(p) },
+                                            // The next step stands out.
+                                            colors = if (p == next) SuggestionChipDefaults.suggestionChipColors(
+                                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                labelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                            ) else SuggestionChipDefaults.suggestionChipColors()
                                         )
                                     }
                                 }
@@ -227,27 +260,6 @@ private fun Checklist(db: Db, items: List<ShopItem>) {
     }
 }
 
-/** Quick buttons with these names ask for a name, descriptors and extra notes before saving. */
-val STAFF_ROLES = setOf("server", "bartender")
-
-/**
- * Quick buttons that stay in the pop-up after they're used, because a visit can have more than one
- * (another round of drinks, a second server). Every other button, including custom and imported
- * ones, disappears once the shop has a note from it.
- */
-private val REPEATABLE_BUTTONS = STAFF_ROLES + setOf(
-    "ordered drink", "drinks arrived", "drink arrived", "drink served",
-    "ordered food", "food arrived", "checked on"
-)
-
-private fun isRepeatable(button: String) = button.trim().lowercase() in REPEATABLE_BUTTONS
-
-/** True if this note came from this button: exactly its text, or its text then ":" and more. */
-private fun usedBy(note: String, button: String): Boolean {
-    val n = note.trim()
-    val b = button.trim()
-    return n.equals(b, ignoreCase = true) || n.startsWith("$b:", ignoreCase = true)
-}
 
 private val NAME_SOURCES = listOf("name tag", "introduced", "on check", "overheard")
 
