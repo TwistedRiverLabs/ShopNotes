@@ -256,11 +256,11 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
         writableDatabase.delete("photos", "path=?", arrayOf(path))
     }
 
-    fun addNote(shopId: Long, text: String, ts: Long = System.currentTimeMillis()) {
+    /** Returns the new note's id (SQLite's rowid, like SCOPE_IDENTITY()), or -1 if the insert failed. */
+    fun addNote(shopId: Long, text: String, ts: Long = System.currentTimeMillis()): Long =
         writableDatabase.insert("notes", null, ContentValues().apply {
             put("shop_id", shopId); put("ts", ts); put("text", text)
         })
-    }
 
     fun notes(shopId: Long): List<Note> {
         val out = mutableListOf<Note>()
@@ -356,6 +356,15 @@ object Prefs {
         p(c).edit().putString("timings_${cat.name}", text).apply()
     fun all(c: Context): Map<String, *> = p(c).all
     fun put(c: Context, key: String, value: String) = p(c).edit().putString(key, value).apply()
+    /** The note last saved from the quick note pop-up, when it was saved, and the checklist lines it ticked. */
+    fun setLastSaved(c: Context, noteId: Long, ticked: List<Long>) = p(c).edit()
+        .putLong("undo_note", noteId).putLong("undo_at", System.currentTimeMillis())
+        .putString("undo_ticked", ticked.joinToString(",")).apply()
+    fun lastSaved(c: Context): Pair<Long, Long>? =
+        p(c).getLong("undo_note", -1L).takeIf { it >= 0 }?.let { it to p(c).getLong("undo_at", 0L) }
+    fun lastTicked(c: Context): List<Long> =
+        p(c).getString("undo_ticked", "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }
+    fun clearLastSaved(c: Context) = p(c).edit().remove("undo_note").remove("undo_at").remove("undo_ticked").apply()
     fun activeId(c: Context): Long = p(c).getLong("active", -1L)
     fun setActive(c: Context, id: Long) = p(c).edit().putLong("active", id).apply()
     fun label(c: Context): String = p(c).getString("label", "Notes") ?: "Notes"
