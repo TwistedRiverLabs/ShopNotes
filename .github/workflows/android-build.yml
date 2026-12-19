@@ -1,7 +1,7 @@
 # Builds the ShopNotes APK and posts it on a GitHub Release called "shopnotes-test",
 # so you can download and install it from your phone.
 #
-# Manual only: Actions tab -> "ShopNotes Android build" -> Run workflow -> pick Test or main.
+# Manual only: Actions tab -> "ShopNotes Android build" -> Run workflow -> pick Test, main or route-mileage.
 # GitHub only shows that button once this file is on main; the file must also be on Test
 # for Test to be a choice.
 
@@ -21,7 +21,7 @@ permissions:
 jobs:
   build:
     # Like a WHERE clause: any other branch is skipped.
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/Test'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/Test' || github.ref == 'refs/heads/route-mileage'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
