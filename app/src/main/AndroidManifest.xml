@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- Short buzz when a Shop Photo picture has been taken. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Wait alerts: a silent buzz when a timed wait reaches its target. Made on the phone; nothing comes from the internet. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="false"

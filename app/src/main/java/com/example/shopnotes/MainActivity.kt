@@ -589,6 +589,14 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
     val resumes = appResumes.intValue
     LaunchedEffect(resumes) { photoAccess = hasPhotoAccess(ctx); tick++ }
     val photos = remember(tick, photoAccess) { shopPhotos(ctx, shop.id, notes) }
+    // Wait alerts need permission to notify (Android 13+). Ask when opening an unfinished shop whose timings
+    // have targets, so it's clear why. Android stops showing the popup after two "Don't allow"s; then it's
+    // Settings > Apps > Notes > Notifications.
+    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(shop.id) {
+        if (!shop.done && !WaitAlerts.canNotify(ctx) && WaitAlerts.hasTargets(ctx, shop))
+            askNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
     // A completed shop should own all its photos; catch any that appeared or became readable after completing.
     LaunchedEffect(shop.done, photos) {
         if (shop.done && photos.any { it.file == null }) PhotoStore.saveShop(ctx, shop.id, notes) { tick++ }

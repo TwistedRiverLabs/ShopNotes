@@ -50,6 +50,9 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.glance:glance-appwidget:1.2.0")
+    // Wait alerts run later through WorkManager. Glance already brings in this version; naming it here lets
+    // our code use it directly without upgrading it (a newer one pulls in a newer Room; see proguard-rules.pro).
+    implementation("androidx.work:work-runtime:2.7.1")
 
     // CameraX: takes the Shop Photo picture.
     val camerax = "1.6.1"

@@ -60,6 +60,16 @@ private const val CREATE_ITEMS =
         "section TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, answer TEXT)"
 
 class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
+    private val appCtx: Context = ctx.applicationContext
+
+    // Every change to a shop's notes, rules or status re-plans its wait alerts (WaitAlerts.kt), like a trigger
+    // AFTER INSERT/UPDATE/DELETE, so no screen has to remember to do it.
+    private fun waitsChanged(shopId: Long) = WaitAlerts.sync(appCtx, this, shopId)
+
+    private fun noteShop(noteId: Long): Long? =
+        readableDatabase.rawQuery("SELECT shop_id FROM notes WHERE id=?", arrayOf(noteId.toString()))
+            .use { if (it.moveToFirst()) it.getLong(0) else null }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE shops(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'Restaurant', done INTEGER NOT NULL DEFAULT 0, completed_at INTEGER, buttons TEXT, timings TEXT, due_hours INTEGER)")
         db.execSQL("CREATE TABLE notes(id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INTEGER NOT NULL, ts INTEGER NOT NULL, text TEXT NOT NULL)")
@@ -131,6 +141,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
             "UPDATE shops SET done=1, completed_at=COALESCE(completed_at, ?) WHERE id=?",
             arrayOf(System.currentTimeMillis(), id)
         ) else writableDatabase.execSQL("UPDATE shops SET done=0 WHERE id=?", arrayOf(id))
+        waitsChanged(id)
     }
 
     /** Shops first completed before the cutoff time, whether or not they were reopened since. */
@@ -171,6 +182,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
         writableDatabase.delete("notes", "shop_id=?", arrayOf(id.toString()))
         writableDatabase.delete("photos", "shop_id=?", arrayOf(id.toString()))
         writableDatabase.delete("shops", "id=?", arrayOf(id.toString()))
+        waitsChanged(id)
     }
 
     /** Records a Shop Photo picture. lat/lng/address are null when there was no location fix. */
@@ -187,6 +199,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
         writableDatabase.update("shops", ContentValues().apply {
             put("buttons", buttons); put("timings", timings); put("due_hours", dueHours)
         }, "id=?", arrayOf(id.toString()))
+        waitsChanged(id)
     }
 
     fun items(shopId: Long): List<ShopItem> {
@@ -257,10 +270,13 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
     }
 
     /** Returns the new note's id (SQLite's rowid, like SCOPE_IDENTITY()), or -1 if the insert failed. */
-    fun addNote(shopId: Long, text: String, ts: Long = System.currentTimeMillis()): Long =
-        writableDatabase.insert("notes", null, ContentValues().apply {
+    fun addNote(shopId: Long, text: String, ts: Long = System.currentTimeMillis()): Long {
+        val id = writableDatabase.insert("notes", null, ContentValues().apply {
             put("shop_id", shopId); put("ts", ts); put("text", text)
         })
+        waitsChanged(shopId)
+        return id
+    }
 
     fun notes(shopId: Long): List<Note> {
         val out = mutableListOf<Note>()
@@ -298,14 +314,18 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
         } finally {
             w.endTransaction()
         }
+        WaitAlerts.syncAll(appCtx, this)
     }
 
     fun updateNote(id: Long, text: String, ts: Long) {
         writableDatabase.update("notes", ContentValues().apply { put("text", text); put("ts", ts) }, "id=?", arrayOf(id.toString()))
+        noteShop(id)?.let { waitsChanged(it) }
     }
 
     fun deleteNote(id: Long) {
+        val shopId = noteShop(id) // look it up before the row is gone
         writableDatabase.delete("notes", "id=?", arrayOf(id.toString()))
+        shopId?.let { waitsChanged(it) }
     }
 
     fun exportText(shop: Shop): String =
