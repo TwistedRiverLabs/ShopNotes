@@ -212,11 +212,16 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 8) {
         }, "id=?", arrayOf(id.toString()))
     }
 
-    /** Days that have at least one shop, newest first (SELECT DISTINCT visit_date ... ORDER BY 1 DESC). */
-    fun visitDates(): List<String> {
+    /**
+     * Days with a shop or a saved drive, newest first. Shops are deleted after 90 days but the mileage log isn't,
+     * so without the second SELECT an old day couldn't be opened to fix or remove its drives.
+     * UNION (not UNION ALL) drops the duplicates.
+     */
+    fun mileageDates(): List<String> {
         val out = mutableListOf<String>()
         readableDatabase.rawQuery(
-            "SELECT DISTINCT visit_date FROM shops WHERE visit_date IS NOT NULL ORDER BY visit_date DESC", null
+            "SELECT visit_date FROM shops WHERE visit_date IS NOT NULL " +
+                "UNION SELECT trip_date FROM trip_legs ORDER BY 1 DESC", null
         ).use { while (it.moveToNext()) out += it.getString(0) }
         return out
     }

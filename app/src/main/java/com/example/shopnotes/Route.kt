@@ -124,6 +124,9 @@ fun VisitDialog(shop: Shop, items: List<ShopItem>, db: Db, onDone: () -> Unit) {
 fun visitLine(shop: Shop): String? =
     listOfNotNull(shop.visitDate, shop.address).takeIf { it.isNotEmpty() }?.joinToString(" · ")
 
+/** How many days Mileage lists before "Show all". */
+private const val RECENT_DAYS = 14
+
 /**
  * Mileage: home address and the "outside local area" setting, each day's route, and the saved mileage log.
  */
@@ -142,9 +145,10 @@ fun MileageScreen(db: Db, onBack: () -> Unit) {
     var outsideText by remember { mutableStateOf(Prefs.outsideMiles(ctx)?.let { Mileage.fmtMiles(it) } ?: "") }
     var savingHome by remember { mutableStateOf(false) }
 
-    // The day being planned
-    val dates = remember(tick) { db.visitDates() }
+    // The day being planned or looked at
+    val dates = remember(tick) { db.mileageDates() }
     var date by rememberSaveable { mutableStateOf<String?>(null) }
+    var showAllDays by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(dates) { if (date == null || date !in dates) date = dates.firstOrNull() }
     val day = date
     val shops = remember(day, tick) { day?.let { db.shopsOn(it) }.orEmpty() }
@@ -214,10 +218,16 @@ fun MileageScreen(db: Db, onBack: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall)
         } else {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                dates.take(14).forEach { d -> FilterChip(selected = d == day, onClick = { date = d }, label = { Text(d) }) }
+                val shown = if (showAllDays) dates else dates.take(RECENT_DAYS)
+                shown.forEach { d -> FilterChip(selected = d == day, onClick = { date = d }, label = { Text(d) }) }
+            }
+            if (dates.size > RECENT_DAYS) TextButton(onClick = { showAllDays = !showAllDays }) {
+                Text(if (showAllDays) "Show recent days only" else "Show all ${dates.size} days")
             }
         }
         if (day != null) {
+            if (shops.isEmpty()) Text("No shops in the app for this day, only its saved drives.",
+                style = MaterialTheme.typography.bodySmall)
             shops.forEach { s ->
                 Text("• ${s.name}" + when {
                     s.address == null -> "  (no address)"
@@ -225,47 +235,50 @@ fun MileageScreen(db: Db, onBack: () -> Unit) {
                     else -> ""
                 }, style = MaterialTheme.typography.bodyMedium)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Away from home overnight", Modifier.weight(1f))
-                Switch(checked = overnight, onCheckedChange = { overnight = it; planned = null })
-            }
-            if (overnight) OutlinedTextField(
-                lodgingText, { lodgingText = it; planned = null }, Modifier.fillMaxWidth(),
-                label = { Text("Hotel or lodging address") }, singleLine = true,
-                supportingText = { Text("When you're traveling overnight, drives start and end here and all of them count.") }
-            )
-            Row(Modifier.padding(top = 4.dp)) {
-                Button(onClick = {
-                    hideKeyboard()
-                    scope.launch {
-                        val start = if (overnight) {
-                            val a = lodgingText.trim()
-                            if (a.isEmpty()) { Toast.makeText(ctx, "Enter the lodging address", Toast.LENGTH_SHORT).show(); return@launch }
-                            val pos = withContext(Dispatchers.IO) { findOnMap(ctx, a) }
-                            Place("Lodging", a, pos?.first, pos?.second)
-                        } else home ?: run {
-                            Toast.makeText(ctx, "Save your home address first", Toast.LENGTH_SHORT).show(); return@launch
-                        }
-                        val order = Mileage.bestOrder(start, places())
-                        planned = Mileage.legs(start, overnight, order, Prefs.outsideMiles(ctx))
-                    }
-                }) { Text("Plan route") }
-                Spacer(Modifier.width(8.dp))
-                planned?.let { p ->
-                    OutlinedButton(onClick = {
-                        openInMaps(ctx, p.first().from, p.dropLast(1).map { it.to })
-                    }) { Text("Open in Maps") }
+            // A day whose shops are gone has nothing to plan, and "Replace" would wipe its saved drives.
+            if (shops.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Away from home overnight", Modifier.weight(1f))
+                    Switch(checked = overnight, onCheckedChange = { overnight = it; planned = null })
                 }
-            }
-            planned?.let { p ->
-                Text("Planned route (best order)", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-                p.forEachIndexed { i, l -> LegRow(i + 1, l.from.name, l.to.name, l.estMiles, null, l.deductible, l.reason) }
-                val business = p.filter { it.deductible }.sumOf { it.estMiles ?: 0.0 }
-                Text("Business miles (estimate): ${Mileage.fmtMiles(business)}", style = MaterialTheme.typography.bodyMedium)
-                Text("Open in Maps shows the real route. It sends these addresses to Google; nothing else leaves the app.",
-                    style = MaterialTheme.typography.labelSmall)
-                Button(onClick = { db.saveDay(day, p); planned = null; tick++ }, Modifier.padding(top = 4.dp)) {
-                    Text(if (saved.isEmpty()) "Save to mileage log" else "Replace this day in the log")
+                if (overnight) OutlinedTextField(
+                    lodgingText, { lodgingText = it; planned = null }, Modifier.fillMaxWidth(),
+                    label = { Text("Hotel or lodging address") }, singleLine = true,
+                    supportingText = { Text("When you're traveling overnight, drives start and end here and all of them count.") }
+                )
+                Row(Modifier.padding(top = 4.dp)) {
+                    Button(onClick = {
+                        hideKeyboard()
+                        scope.launch {
+                            val start = if (overnight) {
+                                val a = lodgingText.trim()
+                                if (a.isEmpty()) { Toast.makeText(ctx, "Enter the lodging address", Toast.LENGTH_SHORT).show(); return@launch }
+                                val pos = withContext(Dispatchers.IO) { findOnMap(ctx, a) }
+                                Place("Lodging", a, pos?.first, pos?.second)
+                            } else home ?: run {
+                                Toast.makeText(ctx, "Save your home address first", Toast.LENGTH_SHORT).show(); return@launch
+                            }
+                            val order = Mileage.bestOrder(start, places())
+                            planned = Mileage.legs(start, overnight, order, Prefs.outsideMiles(ctx))
+                        }
+                    }) { Text("Plan route") }
+                    Spacer(Modifier.width(8.dp))
+                    planned?.let { p ->
+                        OutlinedButton(onClick = {
+                            openInMaps(ctx, p.first().from, p.dropLast(1).map { it.to })
+                        }) { Text("Open in Maps") }
+                    }
+                }
+                planned?.let { p ->
+                    Text("Planned route (best order)", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                    p.forEachIndexed { i, l -> LegRow(i + 1, l.from.name, l.to.name, l.estMiles, null, l.deductible, l.reason) }
+                    val business = p.filter { it.deductible }.sumOf { it.estMiles ?: 0.0 }
+                    Text("Business miles (estimate): ${Mileage.fmtMiles(business)}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Open in Maps shows the real route. It sends these addresses to Google; nothing else leaves the app.",
+                        style = MaterialTheme.typography.labelSmall)
+                    Button(onClick = { db.saveDay(day, p); planned = null; tick++ }, Modifier.padding(top = 4.dp)) {
+                        Text(if (saved.isEmpty()) "Save to mileage log" else "Replace this day in the log")
+                    }
                 }
             }
             if (saved.isNotEmpty()) {
@@ -302,7 +315,7 @@ fun MileageScreen(db: Db, onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             title = { Text("Remove $d from the mileage log?") },
-            text = { Text("The shops aren't touched. You can plan and save the day again.") },
+            text = { Text("The shops aren't touched. You can plan and save the day again as long as its shops are still in the app.") },
             confirmButton = { TextButton(onClick = { db.deleteDay(d); confirmDelete = null; tick++ }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } }
         )
