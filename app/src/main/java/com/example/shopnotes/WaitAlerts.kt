@@ -135,11 +135,11 @@ object WaitAlerts {
         )
         // What the lock screen shows instead, so the table can't read it.
         val hidden = Notification.Builder(c, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_menu_edit)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Reminder")
             .build()
         val n = Notification.Builder(c, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_menu_edit) // same icon as the app
+            .setSmallIcon(R.drawable.ic_notification) // same icon as the app
             .setContentTitle(a.text)
             .setContentText(shop.name)
             .setCategory(Notification.CATEGORY_REMINDER)

@@ -18,7 +18,7 @@
 
     <application
         android:allowBackup="false"
-        android:icon="@android:drawable/ic_menu_edit"
+        android:icon="@mipmap/ic_launcher"
         android:label="Notes"
         android:theme="@style/Theme.ShopNotes">
 
