@@ -23,12 +23,23 @@ android {
     // IDE sync (e.g. VS Code's Gradle extension) sets up Compose Preview tasks for every build type,
     // which fail unless unit tests are on and include Android resources (see androidComponents below).
     testOptions { unitTests { isIncludeAndroidResources = true } }
+    signingConfigs {
+        // Only on a PC with the key; GitHub's test builds keep using the debug key.
+        providers.gradleProperty("SHOPNOTES_STORE").orNull?.let { path ->
+            create("upload") {
+                storeFile = file(path)
+                storePassword = providers.gradleProperty("SHOPNOTES_PASSWORD").get()
+                keyAlias = "upload"
+                keyPassword = storePassword
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true      // R8: strip unused code
             isShrinkResources = true    // then strip unused resources
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug") // test only, until the upload key exists
+            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
         }
     }
 }
