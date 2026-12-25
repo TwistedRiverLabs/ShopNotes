@@ -220,6 +220,8 @@ fun App(
     var editingPresets by remember { mutableStateOf(false) }
     var editingTimings by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
+    // Saveable so the Mileage screen is still open after unlocking.
+    var mileage by rememberSaveable { mutableStateOf(false) }
     val shop = open
 
     // Guidelines opened from it are handed to that shop's screen, which shows the review.
@@ -255,7 +257,9 @@ fun App(
     BackHandler(shop != null) { open = null }
     BackHandler(shop == null && query.isNotEmpty()) { query = "" }
 
-    if (shop == null) {
+    if (mileage && shop == null) {
+        MileageScreen(db, onBack = { mileage = false; tick++ })
+    } else if (shop == null) {
         val q = query.trim()
         val shops = remember(tick) { db.shops() }
         val shopHits = remember(q, tick) { if (q.isEmpty()) emptyList() else db.searchShops(q) }
@@ -331,6 +335,7 @@ fun App(
             FlowRow {
                 TextButton(onClick = { editingPresets = true }) { Text("Edit quick buttons") }
                 TextButton(onClick = { editingTimings = true }) { Text("Edit timings") }
+                TextButton(onClick = { mileage = true }) { Text("Mileage") }
                 TextButton(onClick = { exporting = true }) { Text("Export all") }
                 TextButton(onClick = onPickBackup) { Text("Restore") }
             }
@@ -574,6 +579,7 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
     var pasting by remember { mutableStateOf(false) }
     var review by remember { mutableStateOf<ParsedGuidelines?>(null) }
     var editingSetup by remember { mutableStateOf(false) }
+    var editingVisit by remember { mutableStateOf(false) }
     fun readGuidelines(text: String) =
         Guidelines.parse(text, shop.category, { Prefs.presets(ctx, it) }, { Prefs.timingRules(ctx, it) })
     LaunchedEffect(incomingGuidelines) {
@@ -589,6 +595,14 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
     val resumes = appResumes.intValue
     LaunchedEffect(resumes) { photoAccess = hasPhotoAccess(ctx); tick++ }
     val photos = remember(tick, photoAccess) { shopPhotos(ctx, shop.id, notes) }
+    // Wait alerts need permission to notify (Android 13+). Ask when opening an unfinished shop whose timings
+    // have targets, so it's clear why. Android stops showing the popup after two "Don't allow"s; then it's
+    // Settings > Apps > Notes > Notifications.
+    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(shop.id) {
+        if (!shop.done && !WaitAlerts.canNotify(ctx) && WaitAlerts.hasTargets(ctx, shop))
+            askNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
     // A completed shop should own all its photos; catch any that appeared or became readable after completing.
     LaunchedEffect(shop.done, photos) {
         if (shop.done && photos.any { it.file == null }) PhotoStore.saveShop(ctx, shop.id, notes) { tick++ }
@@ -625,6 +639,11 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
         }
         Retention.deleteDate(shop)?.let {
             Text("Deletes automatically on $it", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall)
+        }
+        // Visit date and address put the shop on a day's route in Mileage.
+        TextButton(onClick = { editingVisit = true }, contentPadding = PaddingValues(0.dp)) {
+            Text(visitLine(shop) ?: "Set visit date & address (for mileage)", style = MaterialTheme.typography.labelMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             // The keyboard's Enter key adds the note (and closes the keyboard), same as the Add button.
@@ -687,6 +706,7 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
             review = null; tick++; onReload()
         })
     }
+    if (editingVisit) VisitDialog(shop, guideItems, db, onDone = { editingVisit = false; onReload() })
     if (editingSetup) ShopSetupDialog(ctx, shop, onDismiss = { editingSetup = false }, onSave = { b, t ->
         db.setSetup(shop.id, b?.ifBlank { null }, t?.ifBlank { null }, shop.dueHours)
         editingSetup = false; onReload()

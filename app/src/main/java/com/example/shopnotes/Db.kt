@@ -19,7 +19,8 @@ enum class Category { Restaurant, Bar, Hotel, Store;
 // category's. dueHours: how long after the visit the report is due.
 data class Shop(val id: Long, val name: String, val category: Category = Category.Restaurant, val done: Boolean = false,
                 val completedAt: Long? = null, val buttons: String? = null, val timings: String? = null,
-                val dueHours: Int? = null)
+                val dueHours: Int? = null, val visitDate: String? = null, val address: String? = null,
+                val lat: Double? = null, val lng: Double? = null)
 
 /**
  * A line from the shop's guidelines. kind: "detail" (fee, date…), "check" (tick off), "question" (a form question).
@@ -47,24 +48,47 @@ private const val CREATE_PHOTOS =
         "lat REAL, lng REAL, address TEXT, path TEXT NOT NULL, gallery_uri TEXT)"
 
 // Columns every Shop query selects, in the order readShop expects (like a shared SELECT list).
-private const val SHOP_COLS = "s.id,s.name,s.category,s.done,s.completed_at,s.buttons,s.timings,s.due_hours"
+private const val SHOP_COLS =
+    "s.id,s.name,s.category,s.done,s.completed_at,s.buttons,s.timings,s.due_hours,s.visit_date,s.address,s.lat,s.lng"
+
+private fun dbl(c: android.database.Cursor, i: Int) = if (c.isNull(i)) null else c.getDouble(i)
 
 private fun readShop(c: android.database.Cursor, from: Int = 0) = Shop(
     c.getLong(from), c.getString(from + 1), Category.of(c.getString(from + 2)), c.getInt(from + 3) == 1,
     if (c.isNull(from + 4)) null else c.getLong(from + 4),
-    c.getString(from + 5), c.getString(from + 6), if (c.isNull(from + 7)) null else c.getInt(from + 7)
+    c.getString(from + 5), c.getString(from + 6), if (c.isNull(from + 7)) null else c.getInt(from + 7),
+    c.getString(from + 8), c.getString(from + 9), dbl(c, from + 10), dbl(c, from + 11)
 )
 
 private const val CREATE_ITEMS =
     "CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INTEGER NOT NULL, kind TEXT NOT NULL, " +
         "section TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, answer TEXT)"
 
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
+// The mileage log. It deliberately has no link to the shops table: shops are deleted 90 days after completing,
+// but mileage records have to be kept for years, so each drive keeps its own copy of the names and addresses.
+private const val CREATE_LEGS =
+    "CREATE TABLE trip_legs(id INTEGER PRIMARY KEY AUTOINCREMENT, trip_date TEXT NOT NULL, seq INTEGER NOT NULL, " +
+        "from_name TEXT NOT NULL, to_name TEXT NOT NULL, from_address TEXT NOT NULL DEFAULT '', " +
+        "to_address TEXT NOT NULL DEFAULT '', est_miles REAL, miles REAL, deductible INTEGER NOT NULL, " +
+        "reason TEXT NOT NULL DEFAULT '')"
+
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 8) {
+    private val appCtx: Context = ctx.applicationContext
+
+    // Every change to a shop's notes, rules or status re-plans its wait alerts (WaitAlerts.kt), like a trigger
+    // AFTER INSERT/UPDATE/DELETE, so no screen has to remember to do it.
+    private fun waitsChanged(shopId: Long) = WaitAlerts.sync(appCtx, this, shopId)
+
+    private fun noteShop(noteId: Long): Long? =
+        readableDatabase.rawQuery("SELECT shop_id FROM notes WHERE id=?", arrayOf(noteId.toString()))
+            .use { if (it.moveToFirst()) it.getLong(0) else null }
+
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE shops(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'Restaurant', done INTEGER NOT NULL DEFAULT 0, completed_at INTEGER, buttons TEXT, timings TEXT, due_hours INTEGER)")
+        db.execSQL("CREATE TABLE shops(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'Restaurant', done INTEGER NOT NULL DEFAULT 0, completed_at INTEGER, buttons TEXT, timings TEXT, due_hours INTEGER, visit_date TEXT, address TEXT, lat REAL, lng REAL)")
         db.execSQL("CREATE TABLE notes(id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INTEGER NOT NULL, ts INTEGER NOT NULL, text TEXT NOT NULL)")
         db.execSQL(CREATE_PHOTOS)
         db.execSQL(CREATE_ITEMS)
+        db.execSQL(CREATE_LEGS)
     }
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
         // v1 -> v2: shops get a category; existing shops become Restaurant.
@@ -89,6 +113,12 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
         // v6 -> v7: Yes / No / N/A answers on form questions. (A v5-or-older database got the column
         // just above, because CREATE_ITEMS already includes it; adding it twice would fail.)
         if (o == 6) db.execSQL("ALTER TABLE items ADD COLUMN answer TEXT")
+        // v7 -> v8: each shop's visit date and address for routes, and the mileage log.
+        if (o < 8) {
+            listOf("visit_date TEXT", "address TEXT", "lat REAL", "lng REAL")
+                .forEach { db.execSQL("ALTER TABLE shops ADD COLUMN $it") }
+            db.execSQL(CREATE_LEGS)
+        }
     }
 
     fun addShop(name: String, category: Category): Long =
@@ -131,6 +161,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
             "UPDATE shops SET done=1, completed_at=COALESCE(completed_at, ?) WHERE id=?",
             arrayOf(System.currentTimeMillis(), id)
         ) else writableDatabase.execSQL("UPDATE shops SET done=0 WHERE id=?", arrayOf(id))
+        waitsChanged(id)
     }
 
     /** Shops first completed before the cutoff time, whether or not they were reopened since. */
@@ -171,6 +202,87 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
         writableDatabase.delete("notes", "shop_id=?", arrayOf(id.toString()))
         writableDatabase.delete("photos", "shop_id=?", arrayOf(id.toString()))
         writableDatabase.delete("shops", "id=?", arrayOf(id.toString()))
+        waitsChanged(id)
+    }
+
+    /** Sets the shop's visit date (yyyy-MM-dd) and address, with the address's map position if it was found. */
+    fun setVisit(id: Long, date: String?, address: String?, lat: Double?, lng: Double?) {
+        writableDatabase.update("shops", ContentValues().apply {
+            put("visit_date", date); put("address", address); put("lat", lat); put("lng", lng)
+        }, "id=?", arrayOf(id.toString()))
+    }
+
+    /**
+     * Days with a shop or a saved drive, newest first. Shops are deleted after 90 days but the mileage log isn't,
+     * so without the second SELECT an old day couldn't be opened to fix or remove its drives.
+     * UNION (not UNION ALL) drops the duplicates.
+     */
+    fun mileageDates(): List<String> {
+        val out = mutableListOf<String>()
+        readableDatabase.rawQuery(
+            "SELECT visit_date FROM shops WHERE visit_date IS NOT NULL " +
+                "UNION SELECT trip_date FROM trip_legs ORDER BY 1 DESC", null
+        ).use { while (it.moveToNext()) out += it.getString(0) }
+        return out
+    }
+
+    fun shopsOn(date: String): List<Shop> {
+        val out = mutableListOf<Shop>()
+        readableDatabase.rawQuery("SELECT $SHOP_COLS FROM shops s WHERE s.visit_date=? ORDER BY s.id", arrayOf(date))
+            .use { while (it.moveToNext()) out += readShop(it) }
+        return out
+    }
+
+    private fun readLeg(c: android.database.Cursor) = LogLeg(
+        c.getLong(0), c.getString(1), c.getInt(2), c.getString(3), c.getString(4), c.getString(5), c.getString(6),
+        dbl(c, 7), dbl(c, 8), c.getInt(9) == 1, c.getString(10)
+    )
+    private val LEG_COLS = "id,trip_date,seq,from_name,to_name,from_address,to_address,est_miles,miles,deductible,reason"
+
+    /** The mileage log, or one day of it (date = null for all days). */
+    fun legs(date: String? = null): List<LogLeg> {
+        val out = mutableListOf<LogLeg>()
+        val (where, args) = if (date == null) "" to null else " WHERE trip_date=?" to arrayOf(date)
+        readableDatabase.rawQuery("SELECT $LEG_COLS FROM trip_legs$where ORDER BY trip_date DESC, seq", args)
+            .use { while (it.moveToNext()) out += readLeg(it) }
+        return out
+    }
+
+    /**
+     * Saves a planned day to the log in place of whatever was saved for that day before, all or nothing.
+     * Real miles you typed carry over to any drive with the same from and to (like replaceItems does for ticks).
+     */
+    fun saveDay(date: String, planned: List<Leg>) {
+        val typed = legs(date).filter { it.miles != null }.associate { (it.fromName to it.toName) to it.miles }
+        val w = writableDatabase
+        w.beginTransaction()
+        try {
+            w.delete("trip_legs", "trip_date=?", arrayOf(date))
+            planned.forEachIndexed { i, l ->
+                insertLeg(w, LogLeg(0, date, i, l.from.name, l.to.name, l.from.address, l.to.address, l.estMiles,
+                    typed[l.from.name to l.to.name], l.deductible, l.reason))
+            }
+            w.setTransactionSuccessful()
+        } finally {
+            w.endTransaction()
+        }
+    }
+
+    private fun insertLeg(w: SQLiteDatabase, l: LogLeg) {
+        w.insertOrThrow("trip_legs", null, ContentValues().apply {
+            put("trip_date", l.date); put("seq", l.seq); put("from_name", l.fromName); put("to_name", l.toName)
+            put("from_address", l.fromAddress); put("to_address", l.toAddress); put("est_miles", l.estMiles)
+            put("miles", l.miles); put("deductible", if (l.deductible) 1 else 0); put("reason", l.reason)
+        })
+    }
+
+    /** The real miles for one drive, or null to go back to the estimate. */
+    fun setLegMiles(id: Long, miles: Double?) {
+        writableDatabase.update("trip_legs", ContentValues().apply { put("miles", miles) }, "id=?", arrayOf(id.toString()))
+    }
+
+    fun deleteDay(date: String) {
+        writableDatabase.delete("trip_legs", "trip_date=?", arrayOf(date))
     }
 
     /** Records a Shop Photo picture. lat/lng/address are null when there was no location fix. */
@@ -187,6 +299,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
         writableDatabase.update("shops", ContentValues().apply {
             put("buttons", buttons); put("timings", timings); put("due_hours", dueHours)
         }, "id=?", arrayOf(id.toString()))
+        waitsChanged(id)
     }
 
     fun items(shopId: Long): List<ShopItem> {
@@ -257,10 +370,13 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
     }
 
     /** Returns the new note's id (SQLite's rowid, like SCOPE_IDENTITY()), or -1 if the insert failed. */
-    fun addNote(shopId: Long, text: String, ts: Long = System.currentTimeMillis()): Long =
-        writableDatabase.insert("notes", null, ContentValues().apply {
+    fun addNote(shopId: Long, text: String, ts: Long = System.currentTimeMillis()): Long {
+        val id = writableDatabase.insert("notes", null, ContentValues().apply {
             put("shop_id", shopId); put("ts", ts); put("text", text)
         })
+        waitsChanged(shopId)
+        return id
+    }
 
     fun notes(shopId: Long): List<Note> {
         val out = mutableListOf<Note>()
@@ -274,10 +390,16 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
     }
 
     /** Deletes everything and inserts the given shops (keeping their ids), notes and guideline items, all or nothing. */
-    fun replaceAll(shops: List<Pair<Shop, List<Note>>>, items: Map<Long, List<ShopItem>> = emptyMap()) {
+    fun replaceAll(shops: List<Pair<Shop, List<Note>>>, items: Map<Long, List<ShopItem>> = emptyMap(),
+                   legs: List<LogLeg>? = null) {
         val w = writableDatabase
         w.beginTransaction()
         try {
+            // A backup made before the mileage log existed has none; keep the phone's log rather than wipe it.
+            if (legs != null) {
+                w.delete("trip_legs", null, null)
+                legs.forEach { insertLeg(w, it) }
+            }
             w.delete("items", null, null)
             w.delete("notes", null, null)
             w.delete("shops", null, null)
@@ -286,6 +408,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
                     put("id", s.id); put("name", s.name); put("category", s.category.name); put("done", if (s.done) 1 else 0)
                     put("completed_at", s.completedAt)
                     put("buttons", s.buttons); put("timings", s.timings); put("due_hours", s.dueHours)
+                    put("visit_date", s.visitDate); put("address", s.address); put("lat", s.lat); put("lng", s.lng)
                 })
                 items[s.id].orEmpty().forEach { insertItem(w, s.id, it) }
                 notes.forEach { n ->
@@ -298,14 +421,18 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 7) {
         } finally {
             w.endTransaction()
         }
+        WaitAlerts.syncAll(appCtx, this)
     }
 
     fun updateNote(id: Long, text: String, ts: Long) {
         writableDatabase.update("notes", ContentValues().apply { put("text", text); put("ts", ts) }, "id=?", arrayOf(id.toString()))
+        noteShop(id)?.let { waitsChanged(it) }
     }
 
     fun deleteNote(id: Long) {
+        val shopId = noteShop(id) // look it up before the row is gone
         writableDatabase.delete("notes", "id=?", arrayOf(id.toString()))
+        shopId?.let { waitsChanged(it) }
     }
 
     fun exportText(shop: Shop): String =
@@ -367,6 +494,17 @@ object Prefs {
     fun clearLastSaved(c: Context) = p(c).edit().remove("undo_note").remove("undo_at").remove("undo_ticked").apply()
     fun activeId(c: Context): Long = p(c).getLong("active", -1L)
     fun setActive(c: Context, id: Long) = p(c).edit().putLong("active", id).apply()
+    /** Home address for routes, with its map position (kept as text, like the other settings). */
+    fun home(c: Context): Place? {
+        val a = p(c).getString("home_address", null)?.takeIf { it.isNotBlank() } ?: return null
+        return Place("Home", a, p(c).getString("home_lat", null)?.toDoubleOrNull(), p(c).getString("home_lng", null)?.toDoubleOrNull())
+    }
+    fun setHome(c: Context, address: String, lat: Double?, lng: Double?) = p(c).edit()
+        .putString("home_address", address).putString("home_lat", lat?.toString() ?: "")
+        .putString("home_lng", lng?.toString() ?: "").apply()
+    /** Count trips from home when a shop is farther than this many miles; null = never (the default). */
+    fun outsideMiles(c: Context): Double? = p(c).getString("outside_miles", null)?.toDoubleOrNull()
+    fun setOutsideMiles(c: Context, miles: Double?) = p(c).edit().putString("outside_miles", miles?.toString() ?: "").apply()
     fun label(c: Context): String = p(c).getString("label", "Notes") ?: "Notes"
     fun setLabel(c: Context, s: String) = p(c).edit().putString("label", s).apply()
 }

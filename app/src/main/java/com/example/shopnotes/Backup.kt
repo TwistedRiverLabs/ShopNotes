@@ -34,7 +34,8 @@ object Backup {
     // 2: shops carry "completed", the time they were first completed.
     // 3: shops carry their guidelines: "buttons", "timings", "dueHours" and "items" (details, checklist, questions).
     // 4: form question items carry "answer" (Yes / No / N/A).
-    private const val FORMAT = 4
+    // 5: shops carry "visitDate", "address", "lat", "lng"; a top-level "mileage" array holds the mileage log.
+    private const val FORMAT = 5
     private const val DATA = "shopnotes.json"
     private val PHOTO_ENTRY = Regex("""^photos/(\d+)/([A-Za-z0-9_.\-]+\.jpg)$""")
     // Each shop's list of photos deleted from it (see PhotoStore.remove), so they stay hidden after a restore.
@@ -51,7 +52,21 @@ object Backup {
     )
 
     private fun keepPref(key: String) =
-        key.startsWith("presets_") || key.startsWith("timings_") || key == "presets" || key == "label"
+        key.startsWith("presets_") || key.startsWith("timings_") || key == "presets" || key == "label" ||
+            key.startsWith("home_") || key == "outside_miles"
+
+    private fun mileage(db: Db) = JSONArray().apply {
+        db.legs().forEach { l ->
+            put(JSONObject().put("date", l.date).put("seq", l.seq).put("from", l.fromName).put("to", l.toName)
+                .put("fromAddress", l.fromAddress).put("toAddress", l.toAddress).put("deductible", l.deductible)
+                .put("reason", l.reason).apply {
+                    l.estMiles?.let { put("estMiles", it) }
+                    l.miles?.let { put("miles", it) }
+                })
+        }
+    }
+
+    private fun optDouble(o: JSONObject, key: String): Double? = if (o.has(key)) o.getDouble(key) else null
 
     fun build(c: Context, db: Db): String {
         val shops = JSONArray()
@@ -64,6 +79,10 @@ object Backup {
             s.buttons?.let { o.put("buttons", it) }
             s.timings?.let { o.put("timings", it) }
             s.dueHours?.let { o.put("dueHours", it) }
+            s.visitDate?.let { o.put("visitDate", it) }
+            s.address?.let { o.put("address", it) }
+            s.lat?.let { o.put("lat", it) }
+            s.lng?.let { o.put("lng", it) }
             val items = JSONArray()
             db.items(s.id).forEach { i ->
                 items.put(JSONObject().put("kind", i.kind).put("section", i.section).put("text", i.text).put("done", i.done)
@@ -75,7 +94,7 @@ object Backup {
         val prefs = JSONObject()
         Prefs.all(c).forEach { (k, v) -> if (keepPref(k) && v is String) prefs.put(k, v) }
         return JSONObject().put("app", "ShopNotes").put("format", FORMAT)
-            .put("created", System.currentTimeMillis()).put("shops", shops).put("prefs", prefs).toString(2)
+            .put("created", System.currentTimeMillis()).put("shops", shops).put("mileage", mileage(db)).put("prefs", prefs).toString(2)
     }
 
     /** Writes the zip and returns how many photos went into it. */
@@ -236,11 +255,22 @@ object Backup {
             }
             Shop(o.getLong("id"), o.getString("name"), Category.of(o.optString("category")), done, completed,
                 o.optString("buttons").ifEmpty { null }, o.optString("timings").ifEmpty { null },
-                if (o.has("dueHours")) o.getInt("dueHours") else null) to
+                if (o.has("dueHours")) o.getInt("dueHours") else null,
+                o.optString("visitDate").ifEmpty { null }, o.optString("address").ifEmpty { null },
+                optDouble(o, "lat"), optDouble(o, "lng")) to
                 (0 until notes.length()).map { j ->
                     val n = notes.getJSONObject(j)
                     Note(0, 0, n.getLong("ts"), n.getString("text"))
                 }
+        }
+        // Backups from before format 5 have no "mileage"; null keeps the phone's mileage log as it is.
+        val legs = b.json.optJSONArray("mileage")?.let { arr2 ->
+            (0 until arr2.length()).map { i ->
+                val l = arr2.getJSONObject(i)
+                LogLeg(0, l.getString("date"), l.optInt("seq"), l.getString("from"), l.getString("to"),
+                    l.optString("fromAddress"), l.optString("toAddress"), optDouble(l, "estMiles"), optDouble(l, "miles"),
+                    l.optBoolean("deductible"), l.optString("reason"))
+            }
         }
         val root = PhotoStore.root(c)
         val staging = File(c.filesDir, "photos_restore").apply { deleteRecursively() }
@@ -257,7 +287,7 @@ object Backup {
                     }
                 }
             }
-            db.replaceAll(shops, itemsByShop)
+            db.replaceAll(shops, itemsByShop, legs)
         } catch (t: Throwable) {
             staging.deleteRecursively()
             throw t
