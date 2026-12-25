@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App icon: a checklist with a clock. Same drawing as the Play store icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.15188" android:scaleY="0.15188" android:translateX="12.639" android:translateY="14.209">
+        <path android:fillColor="#FFF3EBCB" android:pathData="M154,104H318A26,26 0 0,1 344,130V362A26,26 0 0,1 318,388H154A26,26 0 0,1 128,362V130A26,26 0 0,1 154,104z" />
+        <path android:pathData="M160,168l12,12l22,-24M222,168h86M160,232l12,12l22,-24M222,232h86M164,296h50" android:strokeColor="#FF1C2C50" android:strokeWidth="16"
+            android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:fillColor="#FF16223F" android:pathData="M230,338a94,94 0 1,0 188,0a94,94 0 1,0 -188,0z" />
+        <path android:fillColor="#FF5B93C7" android:pathData="M246,338a78,78 0 1,0 156,0a78,78 0 1,0 -156,0z" />
+        <path android:pathData="M324,292v48l32,22" android:strokeColor="#FFF3EBCB" android:strokeWidth="18"
+            android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
+</vector>

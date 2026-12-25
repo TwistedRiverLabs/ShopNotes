@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app icon in one color, for notifications (Android uses only its shape). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group android:scaleX="0.06748" android:scaleY="0.06748" android:translateX="-5.747" android:translateY="-5.41">
+        <path android:pathData="M344,234V130A26,26 0 0,0 318,104H154A26,26 0 0,0 128,130V362A26,26 0 0,0 154,388H232" android:strokeColor="#FFFFFFFF" android:strokeWidth="18"
+            android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M160,168l12,12l22,-24M222,168h86M160,232l12,12l22,-24M222,232h86M164,296h50" android:strokeColor="#FFFFFFFF" android:strokeWidth="18"
+            android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M250,338a74,74 0 1,0 148,0a74,74 0 1,0 -148,0z" android:strokeColor="#FFFFFFFF" android:strokeWidth="18"
+            android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M324,292v48l32,22" android:strokeColor="#FFFFFFFF" android:strokeWidth="18"
+            android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
+</vector>
