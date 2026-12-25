@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
 
     <!-- Shop Photo widget: take a photo, and tag it with where it was taken. -->
-    <uses-feature android:name="android.hardware.camera.any" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Android 12+ lets the user grant only approximate location, so both must be listed. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
