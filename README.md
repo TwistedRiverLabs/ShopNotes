@@ -1,6 +1,6 @@
 # ShopNotes
 
-An Android app for taking timestamped notes and photos during mystery shops. It is meant to be used alongside Timestamp Camera. Home-screen widgets let you add a note or a photo to the active shop, each with its exact time, without opening the app.
+An Android app for taking timestamped notes and photos during mystery shops. It is meant to be used alongside Timestamp Camera. Home-screen widgets let you add a note or a photo to the active shop, each with its exact time, without opening the app. The app has a button to add each one to your home screen.
 
 ## Features
 

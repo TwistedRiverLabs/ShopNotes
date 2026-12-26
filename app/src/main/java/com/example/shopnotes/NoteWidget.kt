@@ -69,4 +69,7 @@ class NoteWidget : GlanceAppWidget() {
 
 class NoteWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = NoteWidget()
+    // First one added / last one removed: the app's "Add" buttons re-check (WidgetSetup.kt).
+    override fun onEnabled(context: Context) { super.onEnabled(context); widgetChanges.intValue++ }
+    override fun onDisabled(context: Context) { super.onDisabled(context); widgetChanges.intValue++ }
 }

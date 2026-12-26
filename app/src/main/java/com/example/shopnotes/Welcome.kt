@@ -52,8 +52,10 @@ fun WelcomeScreen(firstRun: Boolean, lockOn: Boolean, onLockOn: (Boolean) -> Uni
         if (firstRun) {
             Text("Welcome to ShopNotes", style = MaterialTheme.typography.headlineSmall)
             Text("Timestamped notes, photos and wait times for mystery shops. Your notes and photos stay on your phone.")
-            Text("• Add a shop, then put the Quick note widget on your home screen to log each step with one tap.\n" +
+            Text("• Add a shop, then use the Quick note button on your home screen to log each step with one tap.\n" +
                 "• Paste a shop's guidelines to get a checklist and timing targets.")
+            val missing = missingWidgets()
+            if (missing.isNotEmpty()) WidgetSetupCard(missing)
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

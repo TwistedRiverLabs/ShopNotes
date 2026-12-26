@@ -224,6 +224,10 @@ fun App(
     var welcoming by rememberSaveable { mutableStateOf(welcomeFirstRun) }
     // Checked again each time the app comes back, in case the camera was allowed in Settings meanwhile.
     val photoReady = remember(tick, appResumes.intValue, welcoming) { shopPhotoReady(ctx) }
+    // Widgets not on the home screen yet: offered in a card above the shops until added or hidden.
+    val missing = missingWidgets()
+    var widgetCardHidden by remember { mutableStateOf(Prefs.widgetCardHidden(ctx)) }
+    fun hideWidgetCard(hide: Boolean) { widgetCardHidden = hide; Prefs.setWidgetCardHidden(ctx, hide) }
     var editingPresets by remember { mutableStateOf(false) }
     var editingTimings by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
@@ -306,6 +310,9 @@ fun App(
                 }
                 CategoryPicker(newCategory, { newCategory = it })
                 LazyColumn(Modifier.weight(1f)) {
+                    if (missing.isNotEmpty() && !widgetCardHidden) item {
+                        WidgetSetupCard(missing, onHide = { hideWidgetCard(true) })
+                    }
                     items(shops) { s -> ShopCard(s, s.id == active, { open = s }, { setActive(s.id) }) }
                 }
             } else {
@@ -352,6 +359,7 @@ fun App(
                 TextButton(onClick = { mileage = true }) { Text("Mileage") }
                 TextButton(onClick = { exporting = true }) { Text("Export all") }
                 TextButton(onClick = onPickBackup) { Text("Restore") }
+                if (missing.isNotEmpty() && widgetCardHidden) TextButton(onClick = { hideWidgetCard(false) }) { Text("Add widgets") }
                 if (!photoReady) TextButton(onClick = { welcoming = true }) { Text("Set up Shop Photo") }
             }
         }
