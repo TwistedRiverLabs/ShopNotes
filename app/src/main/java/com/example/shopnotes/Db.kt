@@ -508,6 +508,9 @@ object Prefs {
     /** The welcome (Welcome.kt) has been shown and closed once. */
     fun welcomed(c: Context) = p(c).getBoolean("welcomed", false)
     fun setWelcomed(c: Context) = p(c).edit().putBoolean("welcomed", true).apply()
+    /** Ask for the fingerprint or PIN when the app opens. On unless turned off; not carried in backups. */
+    fun lockOn(c: Context) = p(c).getBoolean("lock_on", true)
+    fun setLockOn(c: Context, on: Boolean) = p(c).edit().putBoolean("lock_on", on).apply()
     fun label(c: Context): String = p(c).getString("label", "Notes") ?: "Notes"
     fun setLabel(c: Context, s: String) = p(c).edit().putString("label", s).apply()
 }

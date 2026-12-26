@@ -56,6 +56,8 @@ private const val LOCK_AFTER_MS = 3 * 60_000L
 
 class MainActivity : FragmentActivity() {
     private var unlocked by mutableStateOf(false)
+    // The "Lock with fingerprint or PIN" switch, read from Prefs in onCreate.
+    private var lockOn by mutableStateOf(true)
     // When the app last left the screen, on a clock that keeps counting while the phone sleeps.
     private var stoppedAt = 0L
     // Screenshots stay blocked unless turned on, and are blocked again every time the app leaves the screen.
@@ -84,6 +86,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        lockOn = Prefs.lockOn(this)
         // Only on a fresh start, so turning the phone doesn't offer the same shared text again.
         if (savedInstanceState == null && intent?.action == Intent.ACTION_SEND) {
             sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
@@ -104,7 +107,9 @@ class MainActivity : FragmentActivity() {
                         sharedText = sharedText,
                         onSharedHandled = { sharedText = null },
                         allowScreenshots = allowScreenshots,
-                        onAllowScreenshots = { setScreenshots(it) }
+                        onAllowScreenshots = { setScreenshots(it) },
+                        lockOn = lockOn,
+                        onLockOn = { lockOn = it; Prefs.setLockOn(this@MainActivity, it) }
                     ) } else Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.Center) {
                         Button(onClick = { authenticate() }) { Text("Unlock") }
                     }
@@ -117,7 +122,9 @@ class MainActivity : FragmentActivity() {
         super.onStart()
         appResumes.intValue++
         // Back within the grace period: carry on without asking. Longer away: lock first.
-        if (unlocked && SystemClock.elapsedRealtime() - stoppedAt > LOCK_AFTER_MS) unlocked = false
+        if (unlocked && lockOn && SystemClock.elapsedRealtime() - stoppedAt > LOCK_AFTER_MS) unlocked = false
+        // A fresh install has nothing to protect yet, so the welcome explains the lock before it is ever asked for.
+        if (!unlocked && !Prefs.welcomed(this) && Db(this).shops().isEmpty()) unlocked = true
         if (!unlocked) authenticate()
     }
 
@@ -135,6 +142,7 @@ class MainActivity : FragmentActivity() {
 
     private fun authenticate() {
         if (prompting) return
+        if (!lockOn) { unlocked = true; return }
         val auth = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
         if (BiometricManager.from(this).canAuthenticate(auth) != BiometricManager.BIOMETRIC_SUCCESS) {
             unlocked = true // phone has no screen lock set; nothing to check against
@@ -143,6 +151,7 @@ class MainActivity : FragmentActivity() {
         prompting = true
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Unlock")
+            .setDescription("Android checks this. ShopNotes never sees your fingerprint or PIN.")
             .setAllowedAuthenticators(auth)
             .build()
         BiometricPrompt(this, ContextCompat.getMainExecutor(this),
@@ -159,7 +168,8 @@ class MainActivity : FragmentActivity() {
 fun App(
     restoreUri: Uri?, onSaveBackup: (CharArray) -> Unit, onPickBackup: () -> Unit, onRestoreHandled: () -> Unit,
     sharedText: String?, onSharedHandled: () -> Unit,
-    allowScreenshots: Boolean, onAllowScreenshots: (Boolean) -> Unit
+    allowScreenshots: Boolean, onAllowScreenshots: (Boolean) -> Unit,
+    lockOn: Boolean, onLockOn: (Boolean) -> Unit
 ) {
     val ctx = LocalContext.current
     val hideKb = rememberHideKeyboard() // for the password boxes
@@ -255,7 +265,7 @@ fun App(
     BackHandler(shop == null && query.isNotEmpty()) { query = "" }
 
     if (welcoming) {
-        WelcomeScreen(welcomeFirstRun, onDone = { Prefs.setWelcomed(ctx); welcoming = false; welcomeFirstRun = false })
+        WelcomeScreen(welcomeFirstRun, lockOn, onLockOn, onDone = { Prefs.setWelcomed(ctx); welcoming = false; welcomeFirstRun = false })
     } else if (mileage && shop == null) {
         MileageScreen(db, onBack = { mileage = false; tick++ })
     } else if (shop == null) {
@@ -328,7 +338,12 @@ fun App(
                 keyboardActions = KeyboardActions(onDone = { hideKeyboard() })
             )
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Allow screenshots until the app locks", Modifier.weight(1f))
+                Text("Lock with fingerprint or PIN", Modifier.weight(1f))
+                Switch(checked = lockOn, onCheckedChange = onLockOn)
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                // Turned off again whenever the app leaves the screen (onStop), whether or not the lock is on.
+                Text("Allow screenshots until you leave the app", Modifier.weight(1f))
                 Switch(checked = allowScreenshots, onCheckedChange = onAllowScreenshots)
             }
             FlowRow {
