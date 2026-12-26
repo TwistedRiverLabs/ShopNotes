@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -16,9 +17,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -29,12 +32,12 @@ fun shopPhotoReady(c: Context) =
 
 /**
  * Explains why Shop Photo needs the camera and location before Android asks, so the popup isn't the
- * first thing a new user sees. Shown once on a fresh install (firstRun), and again from the main
- * screen's "Set up Shop Photo" while the camera isn't allowed. A widget can't show a permission popup
- * itself, so this is where it's asked.
+ * first thing a new user sees. Shown once on a fresh install (firstRun), and again from
+ * "Set up Shop Photo" in Settings while the camera isn't allowed. A widget can't show a permission popup
+ * itself, so this is where it's asked. The first run also explains the app lock and lets it be turned off.
  */
 @Composable
-fun WelcomeScreen(firstRun: Boolean, onDone: () -> Unit) {
+fun WelcomeScreen(firstRun: Boolean, lockOn: Boolean, onLockOn: (Boolean) -> Unit, onDone: () -> Unit) {
     val ctx = LocalContext.current
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         // After two "Don't allow"s Android stops showing the popup, so say where it can still be changed.
@@ -49,8 +52,20 @@ fun WelcomeScreen(firstRun: Boolean, onDone: () -> Unit) {
         if (firstRun) {
             Text("Welcome to ShopNotes", style = MaterialTheme.typography.headlineSmall)
             Text("Timestamped notes, photos and wait times for mystery shops. Your notes and photos stay on your phone.")
-            Text("• Add a shop, then put the Quick note widget on your home screen to log each step with one tap.\n" +
+            Text("• Add a shop, then use the Quick note button on your home screen to log each step with one tap.\n" +
                 "• Paste a shop's guidelines to get a checklist and timing targets.")
+            val missing = missingWidgets()
+            if (missing.isNotEmpty()) WidgetSetupCard(missing)
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Lock with fingerprint or PIN", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        Switch(checked = lockOn, onCheckedChange = onLockOn)
+                    }
+                    Text("Keeps your notes private if someone else has your phone. Android does the check; " +
+                        "ShopNotes never sees or stores your fingerprint or PIN. You can change this later in Settings.")
+                }
+            }
         }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

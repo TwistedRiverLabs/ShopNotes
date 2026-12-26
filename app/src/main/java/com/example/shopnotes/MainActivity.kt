@@ -56,6 +56,8 @@ private const val LOCK_AFTER_MS = 3 * 60_000L
 
 class MainActivity : FragmentActivity() {
     private var unlocked by mutableStateOf(false)
+    // The "Lock with fingerprint or PIN" switch, read from Prefs in onCreate.
+    private var lockOn by mutableStateOf(true)
     // When the app last left the screen, on a clock that keeps counting while the phone sleeps.
     private var stoppedAt = 0L
     // Screenshots stay blocked unless turned on, and are blocked again every time the app leaves the screen.
@@ -84,6 +86,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        lockOn = Prefs.lockOn(this)
         // Only on a fresh start, so turning the phone doesn't offer the same shared text again.
         if (savedInstanceState == null && intent?.action == Intent.ACTION_SEND) {
             sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
@@ -104,7 +107,9 @@ class MainActivity : FragmentActivity() {
                         sharedText = sharedText,
                         onSharedHandled = { sharedText = null },
                         allowScreenshots = allowScreenshots,
-                        onAllowScreenshots = { setScreenshots(it) }
+                        onAllowScreenshots = { setScreenshots(it) },
+                        lockOn = lockOn,
+                        onLockOn = { lockOn = it; Prefs.setLockOn(this@MainActivity, it) }
                     ) } else Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.Center) {
                         Button(onClick = { authenticate() }) { Text("Unlock") }
                     }
@@ -117,7 +122,9 @@ class MainActivity : FragmentActivity() {
         super.onStart()
         appResumes.intValue++
         // Back within the grace period: carry on without asking. Longer away: lock first.
-        if (unlocked && SystemClock.elapsedRealtime() - stoppedAt > LOCK_AFTER_MS) unlocked = false
+        if (unlocked && lockOn && SystemClock.elapsedRealtime() - stoppedAt > LOCK_AFTER_MS) unlocked = false
+        // A fresh install has nothing to protect yet, so the welcome explains the lock before it is ever asked for.
+        if (!unlocked && !Prefs.welcomed(this) && Db(this).shops().isEmpty()) unlocked = true
         if (!unlocked) authenticate()
     }
 
@@ -135,6 +142,7 @@ class MainActivity : FragmentActivity() {
 
     private fun authenticate() {
         if (prompting) return
+        if (!lockOn) { unlocked = true; return }
         val auth = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
         if (BiometricManager.from(this).canAuthenticate(auth) != BiometricManager.BIOMETRIC_SUCCESS) {
             unlocked = true // phone has no screen lock set; nothing to check against
@@ -143,6 +151,7 @@ class MainActivity : FragmentActivity() {
         prompting = true
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Unlock")
+            .setDescription("Android checks this. ShopNotes never sees your fingerprint or PIN.")
             .setAllowedAuthenticators(auth)
             .build()
         BiometricPrompt(this, ContextCompat.getMainExecutor(this),
@@ -159,7 +168,8 @@ class MainActivity : FragmentActivity() {
 fun App(
     restoreUri: Uri?, onSaveBackup: (CharArray) -> Unit, onPickBackup: () -> Unit, onRestoreHandled: () -> Unit,
     sharedText: String?, onSharedHandled: () -> Unit,
-    allowScreenshots: Boolean, onAllowScreenshots: (Boolean) -> Unit
+    allowScreenshots: Boolean, onAllowScreenshots: (Boolean) -> Unit,
+    lockOn: Boolean, onLockOn: (Boolean) -> Unit
 ) {
     val ctx = LocalContext.current
     val hideKb = rememberHideKeyboard() // for the password boxes
@@ -209,16 +219,20 @@ fun App(
     var label by remember { mutableStateOf(Prefs.label(ctx)) }
     var query by rememberSaveable { mutableStateOf("") }
     // A fresh install opens on the welcome, which explains Shop Photo's camera and location before asking
-    // (see Welcome.kt). Installs that already have shops skip it. "Set up Shop Photo" below opens it again.
+    // (see Welcome.kt). Installs that already have shops skip it. "Set up Shop Photo" in Settings opens it again.
     var welcomeFirstRun by rememberSaveable { mutableStateOf(!Prefs.welcomed(ctx) && db.shops().isEmpty()) }
     var welcoming by rememberSaveable { mutableStateOf(welcomeFirstRun) }
-    // Checked again each time the app comes back, in case the camera was allowed in Settings meanwhile.
+    // Checked again each time the app comes back, in case the camera was allowed in the phone's settings meanwhile.
     val photoReady = remember(tick, appResumes.intValue, welcoming) { shopPhotoReady(ctx) }
+    // Widgets not on the home screen yet: offered in a card above the shops until added or hidden, and in Settings.
+    val missing = missingWidgets()
+    var widgetCardHidden by remember { mutableStateOf(Prefs.widgetCardHidden(ctx)) }
     var editingPresets by remember { mutableStateOf(false) }
     var editingTimings by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
-    // Saveable so the Mileage screen is still open after unlocking.
+    // Saveable so the Mileage or Settings screen is still open after unlocking.
     var mileage by rememberSaveable { mutableStateOf(false) }
+    var settings by rememberSaveable { mutableStateOf(false) }
     val shop = open
 
     // Guidelines opened from it are handed to that shop's screen, which shows the review.
@@ -255,7 +269,7 @@ fun App(
     BackHandler(shop == null && query.isNotEmpty()) { query = "" }
 
     if (welcoming) {
-        WelcomeScreen(welcomeFirstRun, onDone = { Prefs.setWelcomed(ctx); welcoming = false; welcomeFirstRun = false })
+        WelcomeScreen(welcomeFirstRun, lockOn, onLockOn, onDone = { Prefs.setWelcomed(ctx); welcoming = false; welcomeFirstRun = false })
     } else if (mileage && shop == null) {
         MileageScreen(db, onBack = { mileage = false; tick++ })
     } else if (shop == null) {
@@ -275,7 +289,19 @@ fun App(
             }
             hideKeyboard()
         }
-        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
+        // The dialogs further down (export, restore, quick buttons, timings) open over either of these.
+        if (settings) SettingsScreen(
+            onBack = { settings = false },
+            onExport = { exporting = true }, onRestore = onPickBackup,
+            onEditButtons = { editingPresets = true }, onEditTimings = { editingTimings = true },
+            label = label, onLabel = {
+                label = it; Prefs.setLabel(ctx, it.ifBlank { "Notes" })
+                scope.launch { NoteWidget().updateAll(ctx) }
+            },
+            missing = missing, photoReady = photoReady, onSetUpPhoto = { welcoming = true },
+            lockOn = lockOn, onLockOn = onLockOn,
+            allowScreenshots = allowScreenshots, onAllowScreenshots = onAllowScreenshots
+        ) else Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
             Text("Shops", style = MaterialTheme.typography.headlineSmall)
             OutlinedTextField(
                 query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -296,6 +322,9 @@ fun App(
                 }
                 CategoryPicker(newCategory, { newCategory = it })
                 LazyColumn(Modifier.weight(1f)) {
+                    if (missing.isNotEmpty() && !widgetCardHidden) item {
+                        WidgetSetupCard(missing, onHide = { widgetCardHidden = true; Prefs.setWidgetCardHidden(ctx) })
+                    }
                     items(shops) { s -> ShopCard(s, s.id == active, { open = s }, { setActive(s.id) }) }
                 }
             } else {
@@ -318,26 +347,9 @@ fun App(
                     }
                 }
             }
-            OutlinedTextField(
-                label, {
-                    label = it; Prefs.setLabel(ctx, it.ifBlank { "Notes" })
-                    scope.launch { NoteWidget().updateAll(ctx) }
-                },
-                Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Widget label") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { hideKeyboard() })
-            )
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Allow screenshots until the app locks", Modifier.weight(1f))
-                Switch(checked = allowScreenshots, onCheckedChange = onAllowScreenshots)
-            }
-            FlowRow {
-                TextButton(onClick = { editingPresets = true }) { Text("Edit quick buttons") }
-                TextButton(onClick = { editingTimings = true }) { Text("Edit timings") }
+            Row {
                 TextButton(onClick = { mileage = true }) { Text("Mileage") }
-                TextButton(onClick = { exporting = true }) { Text("Export all") }
-                TextButton(onClick = onPickBackup) { Text("Restore") }
-                if (!photoReady) TextButton(onClick = { welcoming = true }) { Text("Set up Shop Photo") }
+                TextButton(onClick = { settings = true }) { Text("Settings") }
             }
         }
         val startCat = db.shop(active)?.category ?: Category.Restaurant
@@ -773,7 +785,7 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
                             Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall
                         )
                     }
-                    if (timings.isEmpty()) item { Text("No timing rules for ${shop.category.name}. Add some with Edit timings.") }
+                    if (timings.isEmpty()) item { Text("No timing rules for ${shop.category.name}. Add some with Edit timings in Settings.") }
                     items(timings) { t ->
                         Column(Modifier.padding(vertical = 4.dp)) {
                             Text(t.label, style = MaterialTheme.typography.labelLarge)
