@@ -208,15 +208,12 @@ fun App(
     }
     var label by remember { mutableStateOf(Prefs.label(ctx)) }
     var query by rememberSaveable { mutableStateOf("") }
-    // The Shop Photo widget can't show a permission popup itself, so ask here while the app is open.
-    // Android stops showing the popup after the user declines twice; then it's Settings > Apps > Notes.
-    val askShopPhoto = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
-    LaunchedEffect(Unit) {
-        val missing = SHOP_PHOTO_PERMISSIONS.filter {
-            ctx.checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        }
-        if (missing.isNotEmpty()) askShopPhoto.launch(missing.toTypedArray())
-    }
+    // A fresh install opens on the welcome, which explains Shop Photo's camera and location before asking
+    // (see Welcome.kt). Installs that already have shops skip it. "Set up Shop Photo" below opens it again.
+    var welcomeFirstRun by rememberSaveable { mutableStateOf(!Prefs.welcomed(ctx) && db.shops().isEmpty()) }
+    var welcoming by rememberSaveable { mutableStateOf(welcomeFirstRun) }
+    // Checked again each time the app comes back, in case the camera was allowed in Settings meanwhile.
+    val photoReady = remember(tick, appResumes.intValue, welcoming) { shopPhotoReady(ctx) }
     var editingPresets by remember { mutableStateOf(false) }
     var editingTimings by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
@@ -257,7 +254,9 @@ fun App(
     BackHandler(shop != null) { open = null }
     BackHandler(shop == null && query.isNotEmpty()) { query = "" }
 
-    if (mileage && shop == null) {
+    if (welcoming) {
+        WelcomeScreen(welcomeFirstRun, onDone = { Prefs.setWelcomed(ctx); welcoming = false; welcomeFirstRun = false })
+    } else if (mileage && shop == null) {
         MileageScreen(db, onBack = { mileage = false; tick++ })
     } else if (shop == null) {
         val q = query.trim()
@@ -338,6 +337,7 @@ fun App(
                 TextButton(onClick = { mileage = true }) { Text("Mileage") }
                 TextButton(onClick = { exporting = true }) { Text("Export all") }
                 TextButton(onClick = onPickBackup) { Text("Restore") }
+                if (!photoReady) TextButton(onClick = { welcoming = true }) { Text("Set up Shop Photo") }
             }
         }
         val startCat = db.shop(active)?.category ?: Category.Restaurant

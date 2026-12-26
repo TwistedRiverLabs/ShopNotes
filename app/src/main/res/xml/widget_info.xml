@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Starts as a single 1x1 cell; can still be stretched wider, which shows the long layout. -->
+<!-- previewLayout: the picture in the widget picker (Android 12+). previewImage: Android 11 shows the app icon. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="40dp"
     android:minHeight="40dp"
@@ -8,4 +9,6 @@
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="0"
     android:initialLayout="@layout/glance_default_loading_layout"
+    android:previewLayout="@layout/widget_note_preview"
+    android:previewImage="@mipmap/ic_launcher"
     android:widgetCategory="home_screen" />
