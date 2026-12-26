@@ -80,7 +80,7 @@ class CaptureActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         shopId = Prefs.activeId(this)
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            quit("Open Notes and tap Set up Shop Photo to allow the camera"); return
+            quit("To allow the camera, open Notes, then Settings, and tap Set up Shop Photo"); return
         }
         if (shopId == -1L || Db(this).shopName(shopId) == null) {
             quit("No active shop"); return

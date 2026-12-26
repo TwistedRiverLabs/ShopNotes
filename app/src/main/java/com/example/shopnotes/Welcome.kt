@@ -32,8 +32,8 @@ fun shopPhotoReady(c: Context) =
 
 /**
  * Explains why Shop Photo needs the camera and location before Android asks, so the popup isn't the
- * first thing a new user sees. Shown once on a fresh install (firstRun), and again from the main
- * screen's "Set up Shop Photo" while the camera isn't allowed. A widget can't show a permission popup
+ * first thing a new user sees. Shown once on a fresh install (firstRun), and again from
+ * "Set up Shop Photo" in Settings while the camera isn't allowed. A widget can't show a permission popup
  * itself, so this is where it's asked. The first run also explains the app lock and lets it be turned off.
  */
 @Composable
@@ -63,7 +63,7 @@ fun WelcomeScreen(firstRun: Boolean, lockOn: Boolean, onLockOn: (Boolean) -> Uni
                         Switch(checked = lockOn, onCheckedChange = onLockOn)
                     }
                     Text("Keeps your notes private if someone else has your phone. Android does the check; " +
-                        "ShopNotes never sees or stores your fingerprint or PIN. You can change this later on the main screen.")
+                        "ShopNotes never sees or stores your fingerprint or PIN. You can change this later in Settings.")
                 }
             }
         }

@@ -219,20 +219,20 @@ fun App(
     var label by remember { mutableStateOf(Prefs.label(ctx)) }
     var query by rememberSaveable { mutableStateOf("") }
     // A fresh install opens on the welcome, which explains Shop Photo's camera and location before asking
-    // (see Welcome.kt). Installs that already have shops skip it. "Set up Shop Photo" below opens it again.
+    // (see Welcome.kt). Installs that already have shops skip it. "Set up Shop Photo" in Settings opens it again.
     var welcomeFirstRun by rememberSaveable { mutableStateOf(!Prefs.welcomed(ctx) && db.shops().isEmpty()) }
     var welcoming by rememberSaveable { mutableStateOf(welcomeFirstRun) }
-    // Checked again each time the app comes back, in case the camera was allowed in Settings meanwhile.
+    // Checked again each time the app comes back, in case the camera was allowed in the phone's settings meanwhile.
     val photoReady = remember(tick, appResumes.intValue, welcoming) { shopPhotoReady(ctx) }
-    // Widgets not on the home screen yet: offered in a card above the shops until added or hidden.
+    // Widgets not on the home screen yet: offered in a card above the shops until added or hidden, and in Settings.
     val missing = missingWidgets()
     var widgetCardHidden by remember { mutableStateOf(Prefs.widgetCardHidden(ctx)) }
-    fun hideWidgetCard(hide: Boolean) { widgetCardHidden = hide; Prefs.setWidgetCardHidden(ctx, hide) }
     var editingPresets by remember { mutableStateOf(false) }
     var editingTimings by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
-    // Saveable so the Mileage screen is still open after unlocking.
+    // Saveable so the Mileage or Settings screen is still open after unlocking.
     var mileage by rememberSaveable { mutableStateOf(false) }
+    var settings by rememberSaveable { mutableStateOf(false) }
     val shop = open
 
     // Guidelines opened from it are handed to that shop's screen, which shows the review.
@@ -289,7 +289,19 @@ fun App(
             }
             hideKeyboard()
         }
-        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
+        // The dialogs further down (export, restore, quick buttons, timings) open over either of these.
+        if (settings) SettingsScreen(
+            onBack = { settings = false },
+            onExport = { exporting = true }, onRestore = onPickBackup,
+            onEditButtons = { editingPresets = true }, onEditTimings = { editingTimings = true },
+            label = label, onLabel = {
+                label = it; Prefs.setLabel(ctx, it.ifBlank { "Notes" })
+                scope.launch { NoteWidget().updateAll(ctx) }
+            },
+            missing = missing, photoReady = photoReady, onSetUpPhoto = { welcoming = true },
+            lockOn = lockOn, onLockOn = onLockOn,
+            allowScreenshots = allowScreenshots, onAllowScreenshots = onAllowScreenshots
+        ) else Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
             Text("Shops", style = MaterialTheme.typography.headlineSmall)
             OutlinedTextField(
                 query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -311,7 +323,7 @@ fun App(
                 CategoryPicker(newCategory, { newCategory = it })
                 LazyColumn(Modifier.weight(1f)) {
                     if (missing.isNotEmpty() && !widgetCardHidden) item {
-                        WidgetSetupCard(missing, onHide = { hideWidgetCard(true) })
+                        WidgetSetupCard(missing, onHide = { widgetCardHidden = true; Prefs.setWidgetCardHidden(ctx) })
                     }
                     items(shops) { s -> ShopCard(s, s.id == active, { open = s }, { setActive(s.id) }) }
                 }
@@ -335,32 +347,9 @@ fun App(
                     }
                 }
             }
-            OutlinedTextField(
-                label, {
-                    label = it; Prefs.setLabel(ctx, it.ifBlank { "Notes" })
-                    scope.launch { NoteWidget().updateAll(ctx) }
-                },
-                Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Widget label") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { hideKeyboard() })
-            )
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Lock with fingerprint or PIN", Modifier.weight(1f))
-                Switch(checked = lockOn, onCheckedChange = onLockOn)
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                // Turned off again whenever the app leaves the screen (onStop), whether or not the lock is on.
-                Text("Allow screenshots until you leave the app", Modifier.weight(1f))
-                Switch(checked = allowScreenshots, onCheckedChange = onAllowScreenshots)
-            }
-            FlowRow {
-                TextButton(onClick = { editingPresets = true }) { Text("Edit quick buttons") }
-                TextButton(onClick = { editingTimings = true }) { Text("Edit timings") }
+            Row {
                 TextButton(onClick = { mileage = true }) { Text("Mileage") }
-                TextButton(onClick = { exporting = true }) { Text("Export all") }
-                TextButton(onClick = onPickBackup) { Text("Restore") }
-                if (missing.isNotEmpty() && widgetCardHidden) TextButton(onClick = { hideWidgetCard(false) }) { Text("Add widgets") }
-                if (!photoReady) TextButton(onClick = { welcoming = true }) { Text("Set up Shop Photo") }
+                TextButton(onClick = { settings = true }) { Text("Settings") }
             }
         }
         val startCat = db.shop(active)?.category ?: Category.Restaurant
@@ -796,7 +785,7 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
                             Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall
                         )
                     }
-                    if (timings.isEmpty()) item { Text("No timing rules for ${shop.category.name}. Add some with Edit timings.") }
+                    if (timings.isEmpty()) item { Text("No timing rules for ${shop.category.name}. Add some with Edit timings in Settings.") }
                     items(timings) { t ->
                         Column(Modifier.padding(vertical = 4.dp)) {
                             Text(t.label, style = MaterialTheme.typography.labelLarge)
