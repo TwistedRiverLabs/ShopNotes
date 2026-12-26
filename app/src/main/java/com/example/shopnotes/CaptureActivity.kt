@@ -23,7 +23,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import java.io.File
 
-/** What the Shop Photo widget needs. Asked for in MainActivity, because a widget can't show a permission popup. */
+/** What the Shop Photo widget needs. Asked for in the app's Shop Photo setup (Welcome.kt), because a widget can't show a permission popup. */
 val SHOP_PHOTO_PERMISSIONS = arrayOf(
     Manifest.permission.CAMERA,
     Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -80,7 +80,7 @@ class CaptureActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         shopId = Prefs.activeId(this)
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            quit("Open Notes once to allow the camera"); return
+            quit("Open Notes and tap Set up Shop Photo to allow the camera"); return
         }
         if (shopId == -1L || Db(this).shopName(shopId) == null) {
             quit("No active shop"); return

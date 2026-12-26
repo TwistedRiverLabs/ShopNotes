@@ -505,6 +505,9 @@ object Prefs {
     /** Count trips from home when a shop is farther than this many miles; null = never (the default). */
     fun outsideMiles(c: Context): Double? = p(c).getString("outside_miles", null)?.toDoubleOrNull()
     fun setOutsideMiles(c: Context, miles: Double?) = p(c).edit().putString("outside_miles", miles?.toString() ?: "").apply()
+    /** The welcome (Welcome.kt) has been shown and closed once. */
+    fun welcomed(c: Context) = p(c).getBoolean("welcomed", false)
+    fun setWelcomed(c: Context) = p(c).edit().putBoolean("welcomed", true).apply()
     fun label(c: Context): String = p(c).getString("label", "Notes") ?: "Notes"
     fun setLabel(c: Context, s: String) = p(c).edit().putString("label", s).apply()
 }
