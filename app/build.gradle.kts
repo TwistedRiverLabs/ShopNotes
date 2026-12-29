@@ -12,8 +12,8 @@ android {
         applicationId = "com.mysteryshopnotes.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 8
-        versionName = "2.3.3"
+        versionCode = 9
+        versionName = "2.3.4"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
