@@ -230,9 +230,10 @@ fun App(
     var editingPresets by remember { mutableStateOf(false) }
     var editingTimings by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
-    // Saveable so the Mileage or Settings screen is still open after unlocking.
+    // Saveable so the Mileage, Settings or How to use screen is still open after unlocking.
     var mileage by rememberSaveable { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var howTo by rememberSaveable { mutableStateOf(false) }
     val shop = open
 
     // Guidelines opened from it are handed to that shop's screen, which shows the review.
@@ -272,6 +273,8 @@ fun App(
         WelcomeScreen(welcomeFirstRun, lockOn, onLockOn, onDone = { Prefs.setWelcomed(ctx); welcoming = false; welcomeFirstRun = false })
     } else if (mileage && shop == null) {
         MileageScreen(db, onBack = { mileage = false; tick++ })
+    } else if (howTo && shop == null) {
+        HowToScreen(onBack = { howTo = false })
     } else if (shop == null) {
         val q = query.trim()
         val shops = remember(tick) { db.shops() }
@@ -350,6 +353,7 @@ fun App(
             Row {
                 TextButton(onClick = { mileage = true }) { Text("Mileage") }
                 TextButton(onClick = { settings = true }) { Text("Settings") }
+                TextButton(onClick = { howTo = true }) { Text("How to use") }
             }
         }
         val startCat = db.shop(active)?.category ?: Category.Restaurant
