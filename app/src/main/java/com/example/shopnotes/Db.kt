@@ -442,11 +442,11 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "notes.db", null, 8) {
 val DEFAULT_PRESETS: Map<Category, List<String>> = mapOf(
     Category.Restaurant to listOf(
         "Entered", "Greeted", "Sat down", "Server", "Ordered Drink", "Drinks Arrived", "Ordered Food",
-        "Food Arrived", "Checked on", "Requested check", "Check received", "Left"
+        "Food Arrived", "Table visit", "Requested check", "Check received", "Left"
     ),
     Category.Bar to listOf(
         "Entered", "Greeted", "Sat at bar", "Bartender", "ID checked", "Ordered Drink", "Drink Served",
-        "Ordered Food", "Food Arrived", "Checked on", "Requested check", "Check received", "Left"
+        "Ordered Food", "Food Arrived", "Table visit", "Requested check", "Check received", "Left"
     ),
     Category.Hotel to listOf(
         "Arrived", "Greeted", "Check-in started", "Key received", "Entered room",

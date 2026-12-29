@@ -30,7 +30,7 @@ private val VISIT_ORDER = listOf(
     "^appetizers? (arrived|served)$",
     "^order(ed)? (food|entr)|^(food|entr\\S*) ordered$",
     "^(food|entr\\S*) (arrived|served)$",
-    "^checked on$|^check-?backs?$",
+    "^table visit$|^checked on$|^check-?backs?$",
     "^order(ed)? dessert|^dessert ordered$",
     "^dessert (arrived|served)$",
     "^restroom",

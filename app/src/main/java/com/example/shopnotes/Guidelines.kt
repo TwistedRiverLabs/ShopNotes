@@ -303,7 +303,7 @@ object Guidelines {
         }
         targets["checkback"]?.let { cb ->
             val start = if ("appetizer" in cb.line.lowercase()) appEnd else "*arrived"
-            rules += "Check-back: $start -> Checked on" + t("checkback")
+            rules += "Check-back: $start -> Table visit | Checked on" + t("checkback")
         }
         if ("entree" in targets) {
             val mains = food.entrees.ifEmpty { listOf("main") }

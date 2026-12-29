@@ -230,9 +230,10 @@ fun App(
     var editingPresets by remember { mutableStateOf(false) }
     var editingTimings by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
-    // Saveable so the Mileage or Settings screen is still open after unlocking.
+    // Saveable so the Mileage, Settings or How to use screen is still open after unlocking.
     var mileage by rememberSaveable { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var howTo by rememberSaveable { mutableStateOf(false) }
     val shop = open
 
     // Guidelines opened from it are handed to that shop's screen, which shows the review.
@@ -272,6 +273,8 @@ fun App(
         WelcomeScreen(welcomeFirstRun, lockOn, onLockOn, onDone = { Prefs.setWelcomed(ctx); welcoming = false; welcomeFirstRun = false })
     } else if (mileage && shop == null) {
         MileageScreen(db, onBack = { mileage = false; tick++ })
+    } else if (howTo && shop == null) {
+        HowToScreen(onBack = { howTo = false })
     } else if (shop == null) {
         val q = query.trim()
         val shops = remember(tick) { db.shops() }
@@ -350,6 +353,7 @@ fun App(
             Row {
                 TextButton(onClick = { mileage = true }) { Text("Mileage") }
                 TextButton(onClick = { settings = true }) { Text("Settings") }
+                TextButton(onClick = { howTo = true }) { Text("How to use") }
             }
         }
         val startCat = db.shop(active)?.category ?: Category.Restaurant
@@ -607,6 +611,9 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
     val resumes = appResumes.intValue
     LaunchedEffect(resumes) { photoAccess = hasPhotoAccess(ctx); tick++ }
     val photos = remember(tick, photoAccess) { shopPhotos(ctx, shop.id, notes) }
+    // "Quick buttons" opens the same pop-up as the Quick note widget. The pop-up is see-through, so this screen never
+    // leaves (appResumes doesn't change); the notes and ticks are reloaded when the pop-up closes instead.
+    val quickButtons = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { tick++ }
     // Wait alerts need permission to notify (Android 13+). Ask when opening an unfinished shop whose timings
     // have targets, so it's clear why. Android stops showing the popup after two "Don't allow"s; then it's
     // Settings > Apps > Notes > Notifications.
@@ -657,6 +664,12 @@ fun NotesScreen(shop: Shop, db: Db, active: Boolean, onSetActive: () -> Unit, on
             Text(visitLine(shop) ?: "Set visit date & address (for mileage)", style = MaterialTheme.typography.labelMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        // The pop-up saves to the active shop, so this shop becomes the active one first.
+        if (!shop.done) Button(onClick = {
+            hideKeyboard()
+            if (!active) onSetActive()
+            quickButtons.launch(Intent(ctx, QuickNoteActivity::class.java))
+        }, Modifier.fillMaxWidth()) { Text("Quick buttons") }
         Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             // The keyboard's Enter key adds the note (and closes the keyboard), same as the Add button.
             OutlinedTextField(

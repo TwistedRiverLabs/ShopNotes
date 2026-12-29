@@ -21,7 +21,7 @@ private val I = RegexOption.IGNORE_CASE
 private val EVENTS = listOf(
     Regex("greet", I) to Regex("^(server )?greet", I),
     Regex("\\bseat", I) to Regex("^(sat|seated)", I),
-    Regex("check(ed)? back|check on", I) to Regex("^(checked on|check-?back)", I),
+    Regex("check(ed)? back|check on", I) to Regex("^(table visit|checked on|check-?back)", I),
     Regex("drink|beverage|cocktail", I) to Regex("^(order\\w* drink|drinks? (arrived|served))", I),
     Regex("appetizer|snack", I) to Regex("^(food arrived.*snack|app\\w* (arrived|served))", I),
     Regex("entr[eé]e|\\bmains?\\b", I) to Regex("^(order\\w* food|food arrived(?!.*snack))", I),
@@ -29,6 +29,8 @@ private val EVENTS = listOf(
     Regex("thank|invite|depart|leave|left|goodbye", I) to Regex("^left", I),
     Regex("server'?s name|introduce|name of (your|the) server", I) to Regex("^(server|bartender)\\b", I),
 )
+
+private val TABLE_VISIT = Regex("^table visit\\b", I)
 
 // Words too common to link a question with a typed note.
 private val COMMON = setOf(
@@ -53,7 +55,8 @@ private fun relatedNotes(question: String, notes: List<Note>): List<Note> {
     return notes.filter { n ->
         val text = n.text.trim()
         rules.any { it.second.containsMatchIn(text) } ||
-            Regex("[A-Za-z]{5,}").findAll(text).any { it.value.lowercase().take(6) in words }
+            // Without the button's own name, or every question with the word "table" would list the table visits.
+            Regex("[A-Za-z]{5,}").findAll(text.replace(TABLE_VISIT, "")).any { it.value.lowercase().take(6) in words }
     }.take(3)
 }
 
