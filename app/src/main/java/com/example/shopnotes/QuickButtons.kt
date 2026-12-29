@@ -15,7 +15,8 @@ val STAFF_ROLES = setOf("server", "bartender")
  */
 private val REPEATABLE_BUTTONS = STAFF_ROLES + setOf(
     "ordered drink", "drinks arrived", "drink arrived", "drink served",
-    "ordered food", "food arrived", "checked on"
+    "ordered food", "food arrived", "table visit",
+    "checked on" // "Table visit" before version 8; shops and edited button lists can still have it
 )
 
 fun isRepeatable(button: String) = button.trim().lowercase() in REPEATABLE_BUTTONS
@@ -39,7 +40,7 @@ private fun isOpen(rule: TimingRule, notes: List<Note>): Boolean =
  * Order/arrival pairs, using the shop's timing rules:
  * - "Drinks Arrived" shows only while a drink wait is open (some rule started by "Ordered Drinks" has no end yet).
  * - "Ordered Drink" hides while every wait it starts is still open (you're already waiting on it).
- * Buttons that no rule times (Server, Checked on, anything custom) always show.
+ * Buttons that no rule times (Server, Table visit, anything custom) always show.
  */
 fun pairingAllows(button: String, rules: List<TimingRule>, notes: List<Note>): Boolean {
     val b = button.trim()
@@ -90,7 +91,7 @@ private val BUYING = Regex("\\b(order|purchase|buy|try)", I)
  * distinctive word of the button. "Ordered Dessert" ticks "Must order a dessert" but not
  * "Order an entree and a dessert".
  * - Order buttons, and each item picked in Food Arrived ("Salad"), only tick lines about ordering or buying.
- * - Server/Bartender and other arrival buttons tick nothing: checklist lines about them are rules for the staff.
+ * - Server/Bartender, Table visit and other arrival buttons tick nothing: checklist lines about them are rules for the staff.
  * - Any other button (custom or imported, e.g. "Restroom checked") ticks a line with all its words.
  */
 fun checklistTicks(note: String, presets: List<String>, items: List<ShopItem>): List<ShopItem> {
@@ -99,7 +100,7 @@ fun checklistTicks(note: String, presets: List<String>, items: List<ShopItem>): 
     val buying: Boolean
     val labels: List<String>
     when {
-        button.lowercase() in STAFF_ROLES -> return emptyList()
+        button.lowercase() in STAFF_ROLES || button.equals("table visit", ignoreCase = true) -> return emptyList()
         button.equals("food arrived", ignoreCase = true) -> {
             // "Food Arrived: Main, Salad · typed" -> "Main", "Salad".
             buying = true
