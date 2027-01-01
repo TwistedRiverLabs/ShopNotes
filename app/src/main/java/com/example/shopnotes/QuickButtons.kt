@@ -80,16 +80,16 @@ private fun words(text: String): Set<String> =
     Regex("[A-Za-z]{4,}").findAll(text).map { it.value.lowercase() }.filter { it !in GENERIC }
         .map { it.take(6) }.toSet() // first 6 letters, so "dessert" finds "desserts"
 
-// A line asking for more than one thing ("an appetizer, entree and dessert") is left for you to tick.
+// A line asking for more than one thing ("a soup, a main and a dessert") is left for you to tick.
 private val SEVERAL = Regex(",|\\band\\b|\\bor\\b|;", I)
 
-// A line about buying something, so "Drinks must arrive within 5 minutes" (a rule for the staff) isn't ticked.
+// A line about buying something, so "Drinks must arrive within 7 minutes" (a rule for the staff) isn't ticked.
 private val BUYING = Regex("\\b(order|purchase|buy|try)", I)
 
 /**
  * Unticked checklist lines this saved note completes: lines asking for one thing that contain every
- * distinctive word of the button. "Ordered Dessert" ticks "Must order a dessert" but not
- * "Order an entree and a dessert".
+ * distinctive word of the button. "Ordered Dessert" ticks "Order one dessert" but not
+ * "Order a main and a dessert".
  * - Order buttons, and each item picked in Food Arrived ("Salad"), only tick lines about ordering or buying.
  * - Server/Bartender, Table visit and other arrival buttons tick nothing: checklist lines about them are rules for the staff.
  * - Any other button (custom or imported, e.g. "Restroom checked") ticks a line with all its words.

@@ -79,7 +79,7 @@ class QuickNoteActivity : ComponentActivity() {
                         Toast.makeText(this, "No active shop", Toast.LENGTH_SHORT).show()
                     } else {
                         val id = db.addNote(activeShop.id, t, ts)
-                        // Tick checklist lines this note completes ("Ordered Dessert" -> "Must order a dessert").
+                        // Tick checklist lines this note completes ("Ordered Dessert" -> "Order one dessert").
                         val ticked = checklistTicks(t, presets, checklist)
                         ticked.forEach { db.setItemDone(it.id, true) }
                         if (ticked.isNotEmpty()) Toast.makeText(this,
@@ -131,7 +131,7 @@ class QuickNoteActivity : ComponentActivity() {
                                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             open.forEach { t ->
-                                // With a target: "Entree: 9m 12s of 14m", in red once it's over a "within" target.
+                                // With a target: "Entree: 9m 12s of 12m", in red once it's over a "within" target.
                                 val waited = now - t.start!!.ts
                                 val tg = t.target
                                 val over = tg != null && tg.op == "<=" && !tg.met(waited)

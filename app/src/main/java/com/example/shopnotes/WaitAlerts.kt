@@ -18,9 +18,9 @@ import java.util.concurrent.TimeUnit
 
 /*
  * Wait alerts: a quiet buzz when a timed wait reaches its target, so you know without looking at the app.
- *   "Food: Order* food -> Food arrived <= 14m"   14 minutes after Ordered Food, if no Food Arrived yet:
- *                                                 "Food: 14m target passed"
- *   "Total visit: Entered -> Left >= 45m"         45 minutes after Entered: "Total visit: 45m minimum reached"
+ *   "Food: Order* food -> Food arrived <= 12m"   12 minutes after Ordered Food, if no Food Arrived yet:
+ *                                                 "Food: 12m target passed"
+ *   "Total visit: Entered -> Left >= 40m"         40 minutes after Entered: "Total visit: 40m minimum reached"
  *
  * Everything happens on the phone: no internet and no server. Android's WorkManager runs the alert later,
  * even if the app is closed or the phone restarts. It can run a minute or so late when the phone is idle.
