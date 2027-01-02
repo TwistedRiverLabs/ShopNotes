@@ -91,7 +91,7 @@ fun reportText(shop: Shop, notes: List<Note>, timings: List<Timing>, photoCount:
     }
 
     // The form's questions in the form's order (with the form's own numbers), with the matching
-    // timing next to any question about time: "#8 Were drinks delivered within 5 minutes…?  → 4m 10s ✓ target 5m".
+    // timing next to any question about time: "#6 Did the drinks come within 7 minutes?  → 4m 10s ✓ target 7m".
     val questions = items.filter { it.kind == "question" }
     if (questions.isNotEmpty()) {
         out.appendLine().appendLine("FORM")

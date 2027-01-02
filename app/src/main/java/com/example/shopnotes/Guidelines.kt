@@ -7,7 +7,7 @@ package com.example.shopnotes
  *
  * In SQL terms it's a text-to-rows parse: split the page into lines, then a CASE WHEN tags each line as a
  * heading, a "Label: value" detail, a checklist line, a form question, a timing target or boilerplate.
- * Tested on pages from two shopping companies, in the two layouts below. Others use the same generic rules.
+ * Tested on the two common page layouts below. Others use the same generic rules.
  * Nothing leaves the phone, and there's no AI: just the patterns below.
  */
 
@@ -67,8 +67,8 @@ object Guidelines {
         if (t == t.uppercase()) t.lowercase().split(' ').joinToString(" ") { cap(it) } else t
 
     /**
-     * Food items from purchase lines like "1 item from Snacks", "1 Fried Chicken entrée" or
-     * "1 Sandwich or Salad entrée" -> Snacks, Fried Chicken, Sandwich, Salad. Drinks are left out.
+     * Food items from purchase lines like "1 item from Starters", "1 Mushroom Pasta entrée" or
+     * "1 Soup or Wrap entrée" -> Starters, Mushroom Pasta, Soup, Wrap. Drinks are left out.
      */
     fun foodItems(lines: List<String>): FoodItems {
         val all = mutableListOf<String>()
@@ -145,7 +145,7 @@ object Guidelines {
         val checks = mutableListOf<ParsedItem>()
         val questions = mutableListOf<ParsedItem>()
         val targets = linkedMapOf<String, Target>()
-        val groups = mutableListOf<Pair<String, List<String>>>() // "Requested timestamps for bar: seated, …"
+        val groups = mutableListOf<Pair<String, List<String>>>() // "Timestamps for patio: seated, …"
         var due: Int? = null
         var section = ""
         var form = false
@@ -204,9 +204,9 @@ object Guidelines {
             }
             if (form) {
                 if (t.endsWith("Photo Required", ignoreCase = true)) photosRequired++
-                // "#3 Were the tables sanitized…? Yes | No" -> a question to watch for during the visit.
+                // "#4 Was the front window clean? Yes | No" -> a question to watch for during the visit.
                 val q = Regex("^#\\d+\\s+(.*)$").find(t)
-                // Keeps the form's own "#8" so the Report lines up with the form.
+                // Keeps the form's own "#4" so the Report lines up with the form.
                 if (q != null && "Yes | No" in t) questions += ParsedItem(section, ANSWERS.replace(t, "").trim(), true)
                 continue
             }
@@ -235,7 +235,7 @@ object Guidelines {
         return ParsedGuidelines(name, category, details, checks, questions, buttons, timings, due)
     }
 
-    /** Pages that list the timestamps to record ("Requested timestamps for bar: …"): ready-made quick buttons. */
+    /** Pages that list the timestamps to record ("Timestamps for patio: …"): ready-made quick buttons. */
     private fun fromTimestampLists(groups: List<Pair<String, List<String>>>, targets: Map<String, Target>): Pair<List<String>, String> {
         val buttons = mutableListOf<String>()
         val rules = mutableListOf<String>()
@@ -268,7 +268,7 @@ object Guidelines {
         return buttons to rules.joinToString("\n")
     }
 
-    /** Pages that put targets in their form questions ("within 5 minutes"): rules on top of the category's own. */
+    /** Pages that put targets in their form questions ("within 7 minutes"): rules on top of the category's own. */
     private fun fromTargets(
         targets: Map<String, Target>, defaults: List<String>, defaultTimings: String, food: FoodItems,
     ): Pair<List<String>, String> {
